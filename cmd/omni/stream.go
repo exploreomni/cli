@@ -105,7 +105,7 @@ func waitForJobs(cfg *config.ResolvedConfig, format string, compact bool, stderr
 	}
 	if resp.StatusCode >= 400 {
 		body := jsonBody(data)
-		detail := extractErrorDetail(body, data, resp.StatusCode)
+		detail := output.ErrorDetail(body, data, resp.StatusCode)
 		writeError(stderr, format, resp.StatusCode, detail, body, compact)
 		return nil, &apiError{status: resp.StatusCode}
 	}

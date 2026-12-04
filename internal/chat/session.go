@@ -1,0 +1,482 @@
+package chat
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/atotto/clipboard"
+)
+
+// Help lists the commands a chat understands.
+const Help = `/help                 this list
+(attach files)        drop or paste an image or PDF path into a message (up to 5, 16 MB total)
+/new  (/clear)        start a new conversation (keeps model, topic, branch)
+/resume [n|id]        pick a recent conversation, or resume one by number or id
+/history              reprint the current conversation
+/copy [n]             copy the last answer to the clipboard (/copy 2 = second to last)
+/copy sql|csv         copy the last query as JSON, or its result rows as CSV
+/queries              show the queries the last answer ran
+/csv [path]           print the last query's result rows, or write them to path
+/open                 print the Omni web link for the last answer
+/model [n|id|name]    pick an explorable model, or switch to one
+/topic [name]         scope questions to a topic ('/topic -' clears)
+/branch [id]          run against a model branch ('/branch -' clears)
+/export [path]        write the conversation as markdown
+/status               show model, topic, branch, conversation, last job
+/cancel               cancel the running job
+/exit                 leave
+Anything else is sent to Omni AI. End a line with \ to continue on the next line.
+A leading /name that is not a command above is sent as a saved Omni skill.`
+
+// Action is what a slash command asks the front end to do beyond showing the
+// command's output.
+type Action int
+
+const (
+	// ActNone needs nothing more.
+	ActNone Action = iota
+	// ActQuit leaves the chat.
+	ActQuit
+	// ActModel switches model: to the one Arg names, or by asking when Arg is empty.
+	ActModel
+	// ActResume resumes a conversation: the one Arg names, or by asking when Arg is empty.
+	ActResume
+	// ActCancel cancels the job named by Arg.
+	ActCancel
+	// ActHistory shows the conversation again.
+	ActHistory
+)
+
+// Outcome is the result of running a slash command.
+type Outcome struct {
+	Action Action
+	Arg    string
+	Blocks []Block
+}
+
+// Turn is one message of the conversation, kept for /history and /export.
+type Turn struct {
+	Role string
+	Text string
+}
+
+// Session is one chat: what it asks against, the conversation so far, and the
+// last answer.
+type Session struct {
+	Scope
+
+	// Profile keys the remembered scope; Store may be nil to remember nothing.
+	Profile string
+	Store   *Store
+	// Clip copies text to the clipboard.
+	Clip func(string) error
+
+	Conv       string
+	LastJob    string
+	LastResult *JobResult
+	Answers    []string
+	Transcript []Turn
+}
+
+// NewSession returns a session for a profile with its remembered scope loaded.
+func NewSession(profile string, store *Store) *Session {
+	key := profile
+	if key == "" {
+		key = "default"
+	}
+	s := &Session{Profile: key, Store: store, Clip: clipboard.WriteAll}
+	if store != nil {
+		s.Scope = store.Load(key)
+	}
+	return s
+}
+
+func (s *Session) save() {
+	if s.Store != nil {
+		_ = s.Store.Save(s.Profile, s.Scope)
+	}
+}
+
+// SetModel switches the model. A conversation is bound to its model, so
+// switching to a different one starts a new conversation.
+func (s *Session) SetModel(id, name string) Block {
+	if id != s.Model {
+		s.reset()
+	}
+	s.Model, s.ModelName = id, name
+	s.save()
+	label := name
+	if label == "" {
+		label = id
+	}
+	return Block{Kind: BlockNote, Text: "model: " + label}
+}
+
+func (s *Session) reset() {
+	s.Conv, s.Answers, s.Transcript, s.LastResult = "", nil, nil, nil
+}
+
+// MatchModel finds the model arg names: by id, by 1-based position in the
+// list, or by name ignoring case.
+func MatchModel(models []Model, arg string) (Model, bool) {
+	for _, m := range models {
+		if m.ID == arg {
+			return m, true
+		}
+	}
+	if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(models) {
+		return models[n-1], true
+	}
+	for _, m := range models {
+		if strings.EqualFold(m.Name, arg) {
+			return m, true
+		}
+	}
+	return Model{}, false
+}
+
+// Prepare builds the request for a prompt, loading any files it names. The
+// notes describe what was attached.
+func (s *Session) Prepare(prompt string) (SubmitRequest, []string, error) {
+	if s.Model == "" {
+		return SubmitRequest{}, nil, fmt.Errorf("no model selected: use /model to pick one")
+	}
+	text, files := ExtractAttachments(prompt)
+	req := SubmitRequest{
+		ModelID:        s.Model,
+		Prompt:         text,
+		ConversationID: s.Conv,
+		TopicName:      s.Topic,
+		BranchID:       s.Branch,
+	}
+	var notes []string
+	if len(files) > 0 {
+		var err error
+		if req.Attachments, notes, err = LoadAttachments(files); err != nil {
+			return SubmitRequest{}, nil, err
+		}
+		// A message that is only a file still needs something to ask.
+		if strings.TrimSpace(strings.Replace(text, filepath.Base(files[0]), "", 1)) == "" {
+			req.Prompt = text + " (describe or analyze the attached file)"
+		}
+	}
+	return req, notes, nil
+}
+
+// Submitted records that a prompt's job was started.
+func (s *Session) Submitted(prompt string, resp *SubmitResponse) {
+	s.Conv, s.LastJob = resp.ConversationID, resp.JobID
+	s.Transcript = append(s.Transcript, Turn{Role: "user", Text: prompt})
+}
+
+// Abandon drops the prompt of a job that was cancelled before it answered.
+func (s *Session) Abandon() {
+	if n := len(s.Transcript); n > 0 && s.Transcript[n-1].Role == "user" {
+		s.Transcript = s.Transcript[:n-1]
+	}
+}
+
+// Completed records a job's answer and returns what to show for it.
+func (s *Session) Completed(res *JobResult) []Block {
+	s.LastResult = res
+	answer := res.Answer()
+	s.Answers = append(s.Answers, answer)
+	s.Transcript = append(s.Transcript, Turn{Role: "assistant", Text: answer})
+	var blocks []Block
+	if res.Topic != "" && s.Topic == "" {
+		blocks = append(blocks, Block{Kind: BlockNote, Text: "topic: " + res.Topic})
+	}
+	return append(blocks, Block{Kind: BlockAnswer, Text: answer, CSV: res.LastCSV(), URL: res.OmniChatURL})
+}
+
+// Finished turns a job's terminal status into what to show, for a job that
+// did not complete. It returns nil for a completed job.
+func (s *Session) Finished(st *JobStatus) []Block {
+	switch st.State {
+	case StateFailed:
+		msg := "failed"
+		if st.Error != nil {
+			if st.Error.Message != "" {
+				msg += ": " + st.Error.Message
+			}
+			if d := textOf(st.Error.Detail); d != "" {
+				msg += "\n" + d
+			}
+		}
+		return []Block{{Kind: BlockError, Text: msg}}
+	case StateCancelled:
+		return []Block{{Kind: BlockNote, Text: "cancelled"}}
+	}
+	return nil
+}
+
+// Resumed is a conversation fetched for resuming, with the scope and last
+// answer of its most recent job when those could be read.
+type Resumed struct {
+	Conversation *Conversation
+	LastJob      string
+	Status       *JobStatus
+	Result       *JobResult
+}
+
+// FetchResume loads a conversation and what its last job ran against.
+func FetchResume(ctx context.Context, c *Client, id string) (*Resumed, error) {
+	conv, err := c.Conversation(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	r := &Resumed{Conversation: conv}
+	for _, m := range conv.Messages {
+		if m.JobID != "" {
+			r.LastJob = m.JobID
+		}
+	}
+	if r.LastJob != "" {
+		// Best effort: an old job's status or result may be gone.
+		if st, err := c.Status(ctx, r.LastJob); err == nil {
+			r.Status = st
+		}
+		if res, err := c.Result(ctx, r.LastJob); err == nil {
+			r.Result = res
+		}
+	}
+	return r, nil
+}
+
+// Resume makes a fetched conversation the current one and returns it for
+// display.
+func (s *Session) Resume(r *Resumed) []Block {
+	s.reset()
+	s.Conv = r.Conversation.ID
+	for _, m := range r.Conversation.Messages {
+		s.Transcript = append(s.Transcript, Turn{Role: m.Role, Text: m.Text})
+		if m.Role == "assistant" {
+			s.Answers = append(s.Answers, m.Text)
+		}
+	}
+	if r.LastJob != "" {
+		s.LastJob = r.LastJob
+	}
+	if st := r.Status; st != nil {
+		if st.ModelID != "" && st.ModelID != s.Model {
+			s.Model, s.ModelName = st.ModelID, ""
+		}
+		s.Branch = st.BranchID
+		if st.TopicName != "" {
+			s.Topic = st.TopicName
+		}
+		s.save()
+	}
+	s.LastResult = r.Result
+	return append(s.History(), Block{Kind: BlockNote, Text: "resumed " + s.Conv})
+}
+
+// History is the conversation so far as blocks.
+func (s *Session) History() []Block {
+	if len(s.Transcript) == 0 {
+		return []Block{{Kind: BlockNote, Text: "empty conversation"}}
+	}
+	blocks := make([]Block, 0, len(s.Transcript))
+	for _, t := range s.Transcript {
+		kind := BlockAnswer
+		if t.Role == "user" {
+			kind = BlockUser
+		}
+		blocks = append(blocks, Block{Kind: kind, Text: t.Text})
+	}
+	return blocks
+}
+
+// Command runs a slash command. It reports false when the line is not one of
+// the chat's commands, in which case it is sent to Omni as a prompt.
+func (s *Session) Command(line string) (Outcome, bool) {
+	cmd, arg, _ := strings.Cut(line, " ")
+	arg = strings.TrimSpace(arg)
+	note := func(format string, a ...any) Outcome {
+		return Outcome{Blocks: []Block{{Kind: BlockNote, Text: fmt.Sprintf(format, a...)}}}
+	}
+	fail := func(format string, a ...any) Outcome {
+		return Outcome{Blocks: []Block{{Kind: BlockError, Text: fmt.Sprintf(format, a...)}}}
+	}
+	show := func(text string) Outcome {
+		return Outcome{Blocks: []Block{{Kind: BlockOutput, Text: text}}}
+	}
+
+	switch cmd {
+	case "/exit", "/quit":
+		return Outcome{Action: ActQuit}, true
+	case "/help":
+		return show(Help), true
+	case "/new", "/clear":
+		s.reset()
+		return note("new conversation"), true
+	case "/resume":
+		return Outcome{Action: ActResume, Arg: arg}, true
+	case "/history":
+		return Outcome{Action: ActHistory}, true
+	case "/model":
+		return Outcome{Action: ActModel, Arg: arg}, true
+	case "/cancel":
+		if s.LastJob == "" {
+			return note("no job to cancel"), true
+		}
+		return Outcome{Action: ActCancel, Arg: s.LastJob}, true
+	case "/topic":
+		s.Topic = clearable(arg)
+		s.save()
+		return note("topic: %s", orDefault(s.Topic, "(auto)")), true
+	case "/branch":
+		s.Branch = clearable(arg)
+		s.save()
+		return note("branch: %s", orDefault(s.Branch, "(main)")), true
+	case "/status":
+		return show(s.status()), true
+	case "/open":
+		if s.LastResult == nil || s.LastResult.OmniChatURL == "" {
+			return note("no link for the last answer"), true
+		}
+		return show(s.LastResult.OmniChatURL), true
+	case "/queries":
+		qs := s.queries()
+		if len(qs) == 0 {
+			return note("no queries in the last answer"), true
+		}
+		var b strings.Builder
+		for i, q := range qs {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			fmt.Fprintf(&b, "%s (%s rows)\n%s", orDefault(q.QueryName, "query"), orDefault(textOf(q.TotalRowCount), "?"), indentJSON(q.Query))
+		}
+		return show(b.String()), true
+	case "/csv":
+		rows := s.lastCSV()
+		switch {
+		case rows == "":
+			return note("no result rows in the last answer"), true
+		case arg == "":
+			return show(strings.TrimRight(rows, "\n")), true
+		}
+		if err := os.WriteFile(expandHome(arg), []byte(rows), 0o644); err != nil {
+			return fail("%v", err), true
+		}
+		return note("wrote %s", arg), true
+	case "/copy":
+		return s.copy(arg), true
+	case "/export":
+		if len(s.Transcript) == 0 {
+			return note("nothing to export"), true
+		}
+		path := arg
+		if path == "" {
+			path = "omni-chat-" + shortID(orDefault(s.Conv, "new")) + ".md"
+		}
+		if err := os.WriteFile(expandHome(path), []byte(s.Markdown()), 0o644); err != nil {
+			return fail("%v", err), true
+		}
+		return note("wrote %s", path), true
+	}
+	return Outcome{}, false
+}
+
+func (s *Session) copy(arg string) Outcome {
+	var text, missing string
+	switch arg {
+	case "sql":
+		if qs := s.queries(); len(qs) > 0 {
+			text = indentJSON(qs[len(qs)-1].Query)
+		}
+		missing = "no query to copy"
+	case "csv":
+		text, missing = s.lastCSV(), "no result rows to copy"
+	default:
+		n := 1
+		if v, err := strconv.Atoi(arg); err == nil {
+			n = v
+		}
+		if n >= 1 && n <= len(s.Answers) {
+			text = s.Answers[len(s.Answers)-n]
+		}
+		missing = "no answer to copy"
+	}
+	if text == "" {
+		return Outcome{Blocks: []Block{{Kind: BlockNote, Text: missing}}}
+	}
+	if err := s.Clip(text); err != nil {
+		return Outcome{Blocks: []Block{{Kind: BlockError, Text: fmt.Sprintf("copying to the clipboard: %v", err)}}}
+	}
+	return Outcome{Blocks: []Block{{Kind: BlockNote, Text: fmt.Sprintf("copied %d characters", len([]rune(text)))}}}
+}
+
+// Markdown is the conversation as a markdown document.
+func (s *Session) Markdown() string {
+	var b strings.Builder
+	for _, t := range s.Transcript {
+		who := "Omni"
+		if t.Role == "user" {
+			who = "You"
+		}
+		fmt.Fprintf(&b, "## %s\n\n%s\n\n", who, t.Text)
+	}
+	return b.String()
+}
+
+func (s *Session) status() string {
+	return strings.Join([]string{
+		"model:        " + strings.TrimSpace(s.ModelName+" "+orDefault(s.Model, "(none)")),
+		"topic:        " + orDefault(s.Topic, "(auto)"),
+		"branch:       " + orDefault(s.Branch, "(main)"),
+		"conversation: " + orDefault(s.Conv, "(new)"),
+		"last job:     " + orDefault(s.LastJob, "-"),
+	}, "\n")
+}
+
+func (s *Session) queries() []QueryResult {
+	if s.LastResult == nil {
+		return nil
+	}
+	return s.LastResult.Queries()
+}
+
+func (s *Session) lastCSV() string {
+	if s.LastResult == nil {
+		return ""
+	}
+	return s.LastResult.LastCSV()
+}
+
+// clearable reads a /topic or /branch argument, where "-" or nothing clears it.
+func clearable(arg string) string {
+	if arg == "-" {
+		return ""
+	}
+	return arg
+}
+
+func orDefault(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func indentJSON(raw json.RawMessage) string {
+	var buf bytes.Buffer
+	if json.Indent(&buf, raw, "", "  ") != nil {
+		return string(raw)
+	}
+	return buf.String()
+}

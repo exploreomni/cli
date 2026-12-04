@@ -451,6 +451,12 @@ func configDir() string {
 	return filepath.Join(home, ".config", "omni-cli")
 }
 
+// Dir returns the omni-cli config directory, where the config file and other
+// per-user state live.
+func Dir() string {
+	return configDir()
+}
+
 // ConfigPath returns the path to the config file.
 func ConfigPath() string {
 	if v := os.Getenv("OMNI_CONFIG_PATH"); v != "" {

@@ -3,6 +3,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -21,6 +22,16 @@ func Do(cfg *config.ResolvedConfig, method, path string, body []byte) (*http.Res
 // declared request media type. Multipart callers must include the boundary in
 // contentType (for example, multipart/form-data; boundary=...).
 func DoWithContentType(cfg *config.ResolvedConfig, method, path string, body []byte, contentType string) (*http.Response, error) {
+	return do(context.Background(), cfg, method, path, body, contentType)
+}
+
+// DoContext is Do with a context: cancelling ctx aborts the request, including
+// one already in flight.
+func DoContext(ctx context.Context, cfg *config.ResolvedConfig, method, path string, body []byte) (*http.Response, error) {
+	return do(ctx, cfg, method, path, body, "application/json")
+}
+
+func do(ctx context.Context, cfg *config.ResolvedConfig, method, path string, body []byte, contentType string) (*http.Response, error) {
 	// Paths can come from the embedded API spec. A path without a leading slash
 	// can change the destination when concatenated with the configured base URL.
 	if !strings.HasPrefix(path, "/") {
@@ -41,9 +52,9 @@ func DoWithContentType(cfg *config.ResolvedConfig, method, path string, body []b
 
 	var req *http.Request
 	if bodyReader != nil {
-		req, err = http.NewRequest(method, requestURL, bodyReader)
+		req, err = http.NewRequestWithContext(ctx, method, requestURL, bodyReader)
 	} else {
-		req, err = http.NewRequest(method, requestURL, nil)
+		req, err = http.NewRequestWithContext(ctx, method, requestURL, nil)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)

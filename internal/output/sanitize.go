@@ -35,6 +35,14 @@ func singleLine(s string) string {
 	return s
 }
 
+// Sanitize drops control characters from API or warehouse text bound for the
+// terminal, keeping newlines and tabs.
+func Sanitize(s string) string { return sanitize(s) }
+
+// SingleLine sanitizes text and folds newlines and tabs into spaces, for a
+// value that has to stay on one line.
+func SingleLine(s string) string { return singleLine(s) }
+
 func isUnsafe(r rune) bool {
 	return unicode.IsControl(r) && r != '\n' && r != '\t'
 }

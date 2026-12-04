@@ -80,6 +80,7 @@ func main() {
 	addConfigCommands(root)
 	addAgentHelpCommand(root)
 	addUpdateCommand(root, checker, version)
+	addChatCommand(root)
 
 	// Load OpenAPI spec and generate API commands
 	specData, err := specFS.ReadFile("openapi.json")

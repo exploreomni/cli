@@ -1,0 +1,319 @@
+package chat
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/exploreomni/omni-cli/internal/output"
+)
+
+// pollInterval is how often a running job's status is fetched.
+var pollInterval = 2 * time.Second
+
+// cancelTimeout bounds the request that cancels a job on the way out.
+const cancelTimeout = 10 * time.Second
+
+// conversationPageSize is how many recent conversations /resume offers.
+const conversationPageSize = 20
+
+// ErrAskFailed reports that at least one question in a line-mode run did not
+// get an answer. The reason was already written to the error stream.
+var ErrAskFailed = errors.New("a question was not answered")
+
+// Lines is a chat read line by line from a stream: the front end used when
+// input or output is not a terminal.
+type Lines struct {
+	Session *Session
+	Client  *Client
+	In      io.Reader
+	Out     io.Writer
+	Err     io.Writer
+	// Styled renders answers for a terminal Width columns wide; unstyled, an
+	// answer is written as the markdown it arrived as.
+	Styled bool
+	Width  int
+	// Prompt is written before each line is read, when set.
+	Prompt string
+
+	in     *bufio.Reader
+	failed bool
+}
+
+// Run reads prompts and commands until the input ends or a command quits.
+// It returns ErrAskFailed if any question went unanswered.
+func (l *Lines) Run(ctx context.Context) error {
+	l.in = bufio.NewReader(l.In)
+	for ctx.Err() == nil {
+		line, ok := l.read()
+		if !ok {
+			break
+		}
+		if line == "" {
+			continue
+		}
+		if quit := l.handle(ctx, line); quit {
+			break
+		}
+	}
+	if l.failed {
+		return ErrAskFailed
+	}
+	return nil
+}
+
+// Resume makes a conversation current before the first line is read: the one
+// id names, or one picked from the recent list when id is empty.
+func (l *Lines) Resume(ctx context.Context, id string) {
+	if l.in == nil {
+		l.in = bufio.NewReader(l.In)
+	}
+	l.resume(ctx, id)
+}
+
+// read returns the next input, joining lines that end in a backslash.
+func (l *Lines) read() (string, bool) {
+	var parts []string
+	for {
+		if l.Prompt != "" {
+			prompt := l.Prompt
+			if len(parts) > 0 {
+				prompt = strings.Repeat(" ", len(prompt))
+			}
+			fmt.Fprint(l.Out, prompt)
+		}
+		line, err := l.in.ReadString('\n')
+		line = strings.TrimRight(line, "\r\n")
+		if cont, more := strings.CutSuffix(line, `\`); more && err == nil {
+			parts = append(parts, cont)
+			continue
+		}
+		parts = append(parts, line)
+		text := strings.TrimSpace(strings.Join(parts, "\n"))
+		return text, err == nil || text != ""
+	}
+}
+
+// handle runs one input and reports whether the chat should end.
+func (l *Lines) handle(ctx context.Context, line string) bool {
+	if strings.HasPrefix(line, "/") {
+		if out, ok := l.Session.Command(line); ok {
+			l.show(out.Blocks...)
+			switch out.Action {
+			case ActQuit:
+				return true
+			case ActModel:
+				l.model(ctx, out.Arg)
+			case ActResume:
+				l.resume(ctx, out.Arg)
+			case ActHistory:
+				l.show(l.Session.History()...)
+			case ActCancel:
+				if err := l.Client.Cancel(ctx, out.Arg); err != nil {
+					l.fail(err)
+				} else {
+					l.show(Block{Kind: BlockNote, Text: "cancel requested for " + out.Arg})
+				}
+			}
+			return false
+		}
+	}
+	l.ask(ctx, line)
+	return false
+}
+
+func (l *Lines) ask(ctx context.Context, prompt string) {
+	if l.Session.Model == "" {
+		if l.model(ctx, ""); l.Session.Model == "" {
+			l.failed = true
+			return
+		}
+	}
+	req, notes, err := l.Session.Prepare(prompt)
+	if err != nil {
+		l.fail(err)
+		return
+	}
+	for _, n := range notes {
+		l.show(Block{Kind: BlockNote, Text: n})
+	}
+	sub, err := l.Client.Submit(ctx, req)
+	if err != nil {
+		l.fail(err)
+		return
+	}
+	l.Session.Submitted(req.Prompt, sub)
+
+	st, err := l.wait(ctx, sub.JobID)
+	if err != nil {
+		if ctx.Err() != nil {
+			// Interrupted: stop the job rather than leave it running unseen.
+			stop, cancel := context.WithTimeout(context.Background(), cancelTimeout)
+			defer cancel()
+			_ = l.Client.Cancel(stop, sub.JobID)
+			l.Session.Abandon()
+			l.show(Block{Kind: BlockNote, Text: "cancelled"})
+			l.failed = true
+			return
+		}
+		l.fail(err)
+		return
+	}
+	if st.State != StateComplete {
+		l.failed = true
+		l.show(l.Session.Finished(st)...)
+		return
+	}
+	res, err := l.Client.Result(ctx, sub.JobID)
+	if err != nil {
+		l.fail(err)
+		return
+	}
+	l.show(l.Session.Completed(res)...)
+}
+
+// wait polls a job until it finishes, writing each new progress message.
+func (l *Lines) wait(ctx context.Context, jobID string) (*JobStatus, error) {
+	last := ""
+	for {
+		st, err := l.Client.Status(ctx, jobID)
+		if err != nil {
+			return nil, err
+		}
+		if st.Terminal() {
+			return st, nil
+		}
+		if msg := st.ProgressMessage(); msg != last {
+			fmt.Fprintln(l.Err, output.SingleLine(msg))
+			last = msg
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+// model switches to the model arg names, or lists them and reads a choice.
+func (l *Lines) model(ctx context.Context, arg string) {
+	models, err := l.Client.Models(ctx)
+	if err != nil {
+		l.fail(err)
+		return
+	}
+	if arg == "" {
+		if len(models) == 0 {
+			l.fail(errors.New("no explorable models"))
+			return
+		}
+		for i, m := range models {
+			mark := " "
+			if m.ID == l.Session.Model {
+				mark = "*"
+			}
+			fmt.Fprintf(l.Out, "%s%3d  %s  %s\n", mark, i+1, m.Label(), m.ID)
+		}
+		if arg = l.choose("model number (enter to keep): "); arg == "" {
+			return
+		}
+		if n, err := strconv.Atoi(arg); err != nil || n < 1 || n > len(models) {
+			l.fail(errors.New("not a valid number"))
+			return
+		}
+	}
+	m, ok := MatchModel(models, arg)
+	if !ok {
+		l.fail(fmt.Errorf("no model matches '%s'", arg))
+		return
+	}
+	l.show(l.Session.SetModel(m.ID, m.Name))
+}
+
+// resume resumes the conversation arg names by id or by number in the recent
+// list, or lists the recent ones and reads a choice.
+func (l *Lines) resume(ctx context.Context, arg string) {
+	id := arg
+	if _, err := strconv.Atoi(arg); arg == "" || err == nil {
+		convs, err := l.Client.Conversations(ctx, conversationPageSize)
+		if err != nil {
+			l.fail(err)
+			return
+		}
+		if len(convs) == 0 {
+			l.show(Block{Kind: BlockNote, Text: "no conversations"})
+			return
+		}
+		if arg == "" {
+			for i, c := range convs {
+				fmt.Fprintf(l.Out, "%3d  %s  %s\n", i+1, shortTime(c.UpdatedAt), truncate(c.Label(), 70))
+			}
+			if arg = l.choose("conversation number (enter to cancel): "); arg == "" {
+				return
+			}
+		}
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 1 || n > len(convs) {
+			l.fail(errors.New("not a valid number"))
+			return
+		}
+		id = convs[n-1].ID
+	}
+	r, err := FetchResume(ctx, l.Client, id)
+	if err != nil {
+		l.fail(err)
+		return
+	}
+	l.show(l.Session.Resume(r)...)
+}
+
+func (l *Lines) choose(prompt string) string {
+	fmt.Fprint(l.Out, prompt)
+	line, _ := l.in.ReadString('\n')
+	return strings.TrimSpace(line)
+}
+
+// show writes blocks: errors to the error stream, everything else to output.
+func (l *Lines) show(blocks ...Block) {
+	for _, b := range blocks {
+		w := l.Out
+		if b.Kind == BlockError {
+			w = l.Err
+		}
+		text := b.Plain()
+		if l.Styled {
+			text = b.Render(l.Width)
+		}
+		if b.Kind == BlockAnswer {
+			text = "\n" + text + "\n"
+		}
+		fmt.Fprintln(w, text)
+	}
+}
+
+func (l *Lines) fail(err error) {
+	l.failed = true
+	l.show(Block{Kind: BlockError, Text: err.Error()})
+}
+
+// shortTime trims an RFC 3339 timestamp to its date and minutes.
+func shortTime(ts string) string {
+	if len(ts) > 16 {
+		ts = ts[:16]
+	}
+	return strings.Replace(ts, "T", " ", 1)
+}
+
+// truncate cuts s to at most n runes.
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
