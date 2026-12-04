@@ -541,3 +541,53 @@ func TestTUIWheelScrollsConversationArrowsRecallHistory(t *testing.T) {
 		t.Error("a click moved the conversation or changed the input")
 	}
 }
+
+func TestTUIInputGrowsWithWrappedText(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "")
+	h := newHarness(t, c, s)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 24})
+	rows := func() int { return strings.Count(h.screen(), "\n") + 1 }
+
+	// One long line, typed a word at a time, wraps onto more rows of the box.
+	words := strings.Repeat("wrapping ", 4)
+	for i := 0; i < 3; i++ {
+		h.send(typed(words))
+	}
+	if got := h.m.input.Height(); got < 3 || got > maxInputLines {
+		t.Fatalf("input is %d rows for 108 characters at width 40, want it grown to fit", got)
+	}
+	if h.m.input.LineCount() != 1 {
+		t.Fatalf("the text was split into %d lines, want one wrapped line", h.m.input.LineCount())
+	}
+	if rows() != 24 {
+		t.Errorf("screen is %d rows with a wrapped input, want 24", rows())
+	}
+	if !strings.Contains(ansi.Strip(h.screen()), "wrapping wrapping") {
+		t.Errorf("typed text not on screen:\n%s", ansi.Strip(h.screen()))
+	}
+
+	// It stops growing at the cap and keeps taking text.
+	for i := 0; i < 10; i++ {
+		h.send(typed(words))
+	}
+	if got := h.m.input.Height(); got != maxInputLines {
+		t.Errorf("input is %d rows, want the cap of %d", got, maxInputLines)
+	}
+	if got := len(h.m.input.Value()); got != 52*len("wrapping ") {
+		t.Errorf("input holds %d characters, want %d: typing stopped at the cap", got, 52*len("wrapping "))
+	}
+	if rows() != 24 {
+		t.Errorf("screen is %d rows at the cap, want 24", rows())
+	}
+
+	// Sending it gives the rows back.
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := h.m.input.Height(); got != 1 {
+		t.Errorf("input is %d rows after sending, want 1", got)
+	}
+	if rows() != 24 {
+		t.Errorf("screen is %d rows after sending, want 24", rows())
+	}
+}

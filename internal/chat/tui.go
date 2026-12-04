@@ -18,8 +18,12 @@ import (
 	"github.com/exploreomni/omni-cli/internal/output"
 )
 
-// maxInputLines is how tall the input box grows before it scrolls.
-const maxInputLines = 6
+const (
+	// maxInputLines is how tall the input box grows before it scrolls.
+	maxInputLines = 6
+	// maxInputContentLines is how many lines of text the input holds.
+	maxInputContentLines = 10000
+)
 
 // Messages carrying the outcome of a request back to the update loop.
 type (
@@ -67,8 +71,10 @@ type tui struct {
 	width, height int
 	view          viewport.Model
 	input         textarea.Model
-	spin          spinner.Model
-	picker        *picker
+	// inputRows is the input box's height the layout was last made for.
+	inputRows int
+	spin      spinner.Model
+	picker    *picker
 
 	blocks []Block
 
@@ -136,6 +142,12 @@ func newTUI(ctx context.Context, s *Session, c *Client) *tui {
 	})
 	in.SetVirtualCursor(true)
 	in.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
+	// The box grows with what is typed, counting lines the text wraps onto as
+	// well as the ones entered, then scrolls.
+	in.DynamicHeight = true
+	in.MinHeight = 1
+	in.MaxHeight = maxInputLines
+	in.MaxContentHeight = maxInputContentLines
 	in.SetHeight(1)
 	in.Focus()
 
@@ -444,7 +456,7 @@ func (m *tui) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.view, cmd = m.view.Update(msg)
 		return cmd
 	case "up", "down":
-		if m.input.LineCount() <= 1 {
+		if m.input.Height() <= 1 {
 			m.recall(msg.String() == "up")
 			return nil
 		}
@@ -617,11 +629,10 @@ func (m *tui) setInput(value string) {
 	m.fitInput()
 }
 
-// fitInput grows or shrinks the input box to its content.
+// fitInput gives the conversation the rows the input box, which sizes
+// itself to its content, isn't using.
 func (m *tui) fitInput() {
-	lines := min(max(m.input.LineCount(), 1), maxInputLines)
-	if lines != m.input.Height() {
-		m.input.SetHeight(lines)
+	if m.input.Height() != m.inputRows {
 		m.layout()
 	}
 }
@@ -635,7 +646,8 @@ func (m *tui) layout() {
 	// Below the transcript: the status line, a rule either side of the input,
 	// the footer, and the padding under it.
 	m.view.SetWidth(m.width)
-	m.view.SetHeight(max(m.height-m.input.Height()-4-m.bottomPad(), 1))
+	m.inputRows = m.input.Height()
+	m.view.SetHeight(max(m.height-m.inputRows-4-m.bottomPad(), 1))
 	if m.picker != nil {
 		m.picker.resize(m.width, m.height)
 	}
