@@ -389,15 +389,22 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 			// where it expects "branchId", so the two must not be conflated.
 			// That holds for renamed params too: --param-base-url still goes
 			// out as baseUrl=.
+			//
+			// A param goes out when its flag was typed, not when its value is
+			// non-empty: an explicit `--sections ""` is a request for
+			// `?sections=`, which the server can treat differently from the
+			// param being absent. checkRequiredQueryParams still refuses an
+			// empty value for a required param.
 			query := url.Values{}
 			for _, qf := range queryFlags {
+				if !cmd.Flags().Changed(qf.Name) {
+					continue
+				}
 				val, err := cmd.Flags().GetString(qf.Name)
 				if err != nil {
 					return err
 				}
-				if val != "" {
-					query.Set(qf.Param.Name, val)
-				}
+				query.Set(qf.Param.Name, val)
 			}
 			if err := applyExtraQueryParams(cmd, queryFlags, query); err != nil {
 				return err
