@@ -22,8 +22,16 @@ const retrying = "connection problem, retrying"
 // cancelTimeout bounds the request that cancels a job on the way out.
 const cancelTimeout = 10 * time.Second
 
-// conversationPageSize is how many recent conversations /resume offers.
-const conversationPageSize = 20
+// How many recent conversations /resume offers: a screenful when they are
+// printed as a list, and the most the API returns in one page when they go
+// into a picker that scrolls and filters.
+const (
+	conversationPageSize = 20
+	pickerPageSize       = 100
+)
+
+// displayZone is the time zone timestamps are shown in.
+var displayZone = time.Local
 
 // ErrAskFailed reports that at least one question in a line-mode run did not
 // get an answer. The reason was already written to the error stream.
@@ -313,8 +321,12 @@ func (l *Lines) fail(err error) {
 	l.show(Block{Kind: BlockError, Text: err.Error()})
 }
 
-// shortTime trims an RFC 3339 timestamp to its date and minutes.
+// shortTime shows an RFC 3339 timestamp as a local date and time to the
+// minute. A timestamp in another form is shown cut to that length.
 func shortTime(ts string) string {
+	if t, err := time.Parse(time.RFC3339, ts); err == nil {
+		return t.In(displayZone).Format("2006-01-02 15:04")
+	}
 	if len(ts) > 16 {
 		ts = ts[:16]
 	}

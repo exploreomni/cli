@@ -35,6 +35,7 @@ type fakeAPI struct {
 	statusHit int
 	cancelled []string
 	tokens    []string
+	pageSizes []string // pageSize of each conversations list request
 }
 
 func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +97,7 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 		f.cancelled = append(f.cancelled, "job-1")
 		reply(map[string]any{"jobId": "job-1", "state": StateCancelled})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/conversations":
+		f.pageSizes = append(f.pageSizes, r.URL.Query().Get("pageSize"))
 		reply(map[string]any{"records": []any{
 			map[string]any{"id": "conv-1", "name": nil, "lastPrompt": "how many\norders", "updatedAt": "2026-12-01T10:20:30Z"},
 		}})
@@ -139,6 +141,25 @@ func newFake(t *testing.T) (*fakeAPI, *Client) {
 		n++
 		return &config.ResolvedConfig{Token: "token-" + string(rune('0'+n)), BaseURL: ts.URL}, nil
 	})
+}
+
+// Timestamps are shown in the local zone; the tests pin it.
+func TestMain(m *testing.M) {
+	displayZone = time.FixedZone("test", -8*60*60)
+	os.Exit(m.Run())
+}
+
+func TestShortTime(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026-12-04T20:47:01Z":     "2026-12-04 12:47",
+		"2026-12-04T05:10:00.123Z": "2026-12-03 21:10",
+		"2026-12-04 20:47:01+00":   "2026-12-04 20:47",
+		"":                         "",
+	} {
+		if got := shortTime(in); got != want {
+			t.Errorf("shortTime(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
 
 func fastPolls(t *testing.T) {

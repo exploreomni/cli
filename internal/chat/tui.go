@@ -233,7 +233,7 @@ func (m *tui) fetchModelName() tea.Cmd {
 
 func (m *tui) fetchConversations(arg string) tea.Cmd {
 	return func() tea.Msg {
-		convs, err := m.client.Conversations(m.ctx, conversationPageSize)
+		convs, err := m.client.Conversations(m.ctx, pickerPageSize)
 		return conversationsMsg{convs: convs, arg: arg, err: err}
 	}
 }

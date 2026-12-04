@@ -215,11 +215,14 @@ func TestTUIModelPicker(t *testing.T) {
 }
 
 func TestTUIResume(t *testing.T) {
-	_, c := newFake(t)
+	f, c := newFake(t)
 	s := NewSession("", nil)
 	h := newHarness(t, c, s)
 	h.typeLine("/resume")
-	h.wantScreen("Resume a conversation", "how many orders", "2026-12-01 10:20")
+	h.wantScreen("Resume a conversation", "how many orders", "2026-12-01 02:20")
+	if len(f.pageSizes) != 1 || f.pageSizes[0] != "100" {
+		t.Errorf("conversations requested with pageSize %q, want one request for 100", f.pageSizes)
+	}
 	h.send(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if h.m.picker != nil || s.Conv != "conv-1" || s.Model != "model-9" {
 		t.Fatalf("after resume: picker %v conv %q model %q", h.m.picker != nil, s.Conv, s.Model)
