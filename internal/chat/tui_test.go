@@ -100,7 +100,7 @@ func TestTUIAskShowsAnswer(t *testing.T) {
 	h.wantScreen("how many orders", "There were 42 orders.", "Mon", "topic: Orders", "answered in 0s")
 	// The footer carries the conversation's ID as a link to it in Omni.
 	lines := strings.Split(h.screen(), "\n")
-	if footer := lines[len(lines)-1]; !strings.Contains(footer, "\x1b]8;;https://example.omniapp.co/chat/conv-1") || !strings.Contains(ansi.Strip(footer), "branch: main · conv-1") {
+	if footer := lines[len(lines)-2]; !strings.Contains(footer, "\x1b]8;;https://example.omniapp.co/chat/conv-1") || !strings.Contains(ansi.Strip(footer), "branch: main · conv-1") {
 		t.Errorf("footer = %q, want the conversation ID linked to Omni", footer)
 	}
 	if len(s.Transcript) != 2 || s.Conv != "conv-1" {
@@ -240,7 +240,7 @@ func TestTUIResume(t *testing.T) {
 		t.Errorf("/new kept conversation %q or its transcript on screen", s.Conv)
 	}
 	lines := strings.Split(h.screen(), "\n")
-	if footer := lines[len(lines)-1]; strings.Contains(footer, "\x1b]8") || !strings.Contains(footer, "· new conversation") {
+	if footer := lines[len(lines)-2]; strings.Contains(footer, "\x1b]8") || !strings.Contains(footer, "· new conversation") {
 		t.Errorf("footer after /new = %q, want no conversation and no link", footer)
 	}
 
@@ -343,7 +343,7 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 	// one footer line beneath.
 	h.send(tea.WindowSizeMsg{Width: 90, Height: 24})
 	lines := strings.Split(ansi.Strip(h.screen()), "\n")
-	band := lines[len(lines)-4:]
+	band := lines[len(lines)-5:]
 	if !strings.HasPrefix(band[0], "──") || !strings.HasSuffix(band[0], " Omni Snowflake ─") || lipgloss.Width(band[0]) != 90 {
 		t.Errorf("rule above the input = %q", band[0])
 	}
@@ -353,11 +353,19 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 	if band[2] != strings.Repeat("─", 90) {
 		t.Errorf("rule below the input = %q", band[2])
 	}
+	if !strings.HasPrefix(band[3], "  Omni Internal") || band[4] != "" {
+		t.Errorf("footer = %q, row under it = %q; want the footer with a blank row beneath", band[3], band[4])
+	}
+	// A short window has no row to spare for the padding.
+	h.send(tea.WindowSizeMsg{Width: 90, Height: 10})
+	if short := strings.Split(ansi.Strip(h.screen()), "\n"); !strings.HasPrefix(short[len(short)-1], "  Omni Internal") {
+		t.Errorf("last row of a 10-row window = %q, want the footer", short[len(short)-1])
+	}
 
 	footer := func(width int) string {
 		h.send(tea.WindowSizeMsg{Width: width, Height: 24})
 		lines := strings.Split(ansi.Strip(h.screen()), "\n")
-		return lines[len(lines)-1]
+		return lines[len(lines)-2]
 	}
 	const scope = "  Omni Internal · topic: Orders and fulfilment · branch: feature-branch · "
 	s.Conv, s.ConvURL = "2ade1645-2428-4786-917d-475a9aa4133f", "https://omni.example/chat/2ade1645-2428-4786-917d-475a9aa4133f"

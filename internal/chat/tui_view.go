@@ -40,7 +40,18 @@ func (m *tui) screen() string {
 		output.Dim(strings.Repeat("─", m.width)),
 		m.footer(),
 	}
+	rows = append(rows, make([]string, m.bottomPad())...)
 	return strings.Join(rows, "\n")
+}
+
+// bottomPad is how many blank rows sit under the footer, so it doesn't rest
+// on the bottom edge of the window. A short window gives the row to the
+// conversation.
+func (m *tui) bottomPad() int {
+	if m.height >= 12 {
+		return 1
+	}
+	return 0
 }
 
 // footerIndent lines the footer up with the text of the input above it.
