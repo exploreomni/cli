@@ -426,8 +426,10 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 				}
 
 				bodyProvided := cmd.Flags().Changed(flagName)
+				bodyUsedStdin := false
 				if bodyProvided {
 					raw, _ := cmd.Flags().GetString(flagName)
+					bodyUsedStdin = bodyUsesStdin(raw)
 					var err error
 					body, err = resolveBody(raw, flagName)
 					if err != nil {
@@ -442,6 +444,14 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 					var err error
 					body, contentType, err = buildMultipartBody(cmd, body, bodyProvided, op.BodyFields)
 					if err != nil {
+						return err
+					}
+				} else if cmd.Flags().Lookup(bodyFileFlagName) != nil && cmd.Flags().Changed(bodyFileFlagName) {
+					entries, _ := cmd.Flags().GetStringArray(bodyFileFlagName)
+					var err error
+					body, err = applyBodyFiles(entries, body, bodyUsedStdin, op)
+					if err != nil {
+						cmd.SilenceUsage = true
 						return err
 					}
 				}
@@ -502,6 +512,8 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 
 		if op.BodyMediaType == "multipart/form-data" {
 			registerMultipartFlags(cmd, op.BodyFields)
+		} else if cmd.Flags().Lookup(bodyFileFlagName) == nil {
+			cmd.Flags().StringArray(bodyFileFlagName, nil, `set a JSON body field to a file's raw text (repeatable, field=path or field=- for stdin; merges with --body)`)
 		}
 	}
 

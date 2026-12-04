@@ -340,6 +340,12 @@ func applyBodyShorthand(cmd *cobra.Command, op *operationInfo, sh *BodyShorthand
 			return originalRunE(cmd, args[:numPathParams])
 		}
 
+		// When --body-file is supplied without shorthand args or flags, treat it
+		// like a JSON-body call so callers don't have to supply dummy positionals.
+		if bodyFileFlagUsed(cmd) && len(args) == numPathParams && !shorthandFlagsUsed(cmd, sh) {
+			return originalRunE(cmd, args[:numPathParams])
+		}
+
 		// Assemble body from shorthand args and promoted flags
 		body, err := assembleBody(sh, args, numPathParams, cmd, op.BodySchema)
 		if err != nil {
@@ -371,6 +377,10 @@ func flexibleArgs(numPathParams, numShorthandArgs int) cobra.PositionalArgs {
 			return nil
 		}
 
+		if bodyFileFlagUsed(cmd) && len(args) == numPathParams {
+			return nil
+		}
+
 		expected := numPathParams + numShorthandArgs
 		if numShorthandArgs == 0 {
 			// Flags-only shorthand: same arg count as path params
@@ -391,6 +401,19 @@ func flexibleArgs(numPathParams, numShorthandArgs int) cobra.PositionalArgs {
 // value they gave it.
 func bodyFlagUsed(cmd *cobra.Command) bool {
 	return cmd.Flags().Changed("body") || cmd.Flags().Changed("json-body")
+}
+
+func bodyFileFlagUsed(cmd *cobra.Command) bool {
+	return cmd.Flags().Lookup(bodyFileFlagName) != nil && cmd.Flags().Changed(bodyFileFlagName)
+}
+
+func shorthandFlagsUsed(cmd *cobra.Command, sh *BodyShorthand) bool {
+	for _, f := range sh.Flags {
+		if cmd.Flags().Changed(f.FlagName) {
+			return true
+		}
+	}
+	return false
 }
 
 // assembleBody builds a JSON body from shorthand positional args and promoted flags.

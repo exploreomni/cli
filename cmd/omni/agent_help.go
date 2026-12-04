@@ -201,6 +201,11 @@ available; binary values in its JSON object are interpreted as file paths.
                   For multipart/form-data endpoints (uploads create, uploads
                   replace-data) the JSON is a map of field values; binary
                   fields take file paths.
+  --body-file FIELD=PATH
+                  Set a JSON body field to a file's raw text (repeatable;
+                  merges with --body and shorthand flags, supports dotted paths
+                  like app.html=app.html and "-" for stdin). Avoids manual JSON
+                  escaping for HTML, YAML, SQL, Markdown, or CSV payloads.
   --schema        Print args, flags, body schema + example, and response shape,
                   then exit (works on every API command)
   --field PATH    With --schema: drill into a dotted field path of the body
