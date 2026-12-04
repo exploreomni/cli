@@ -208,9 +208,10 @@ type Conversation struct {
 
 // Message is one turn of a conversation.
 type Message struct {
-	Role  string `json:"role"`
-	Text  string `json:"text"`
-	JobID string `json:"jobId"`
+	Role        string `json:"role"`
+	Text        string `json:"text"`
+	JobID       string `json:"jobId"`
+	OmniChatURL string `json:"omniChatUrl"`
 }
 
 // Model is a model a chat can ask questions of.

@@ -24,7 +24,7 @@ const Help = `/help                 this list
 /copy sql|csv         copy the last query as JSON, or its result rows as CSV
 /queries              show the queries the last answer ran
 /csv [path]           print the last query's result rows, or write them to path
-/open                 print the Omni web link for the last answer
+/open                 print the conversation's link in Omni
 /model [n|id|name]    pick an explorable model, or switch to one
 /topic [name]         scope questions to a topic ('/topic -' clears)
 /branch [id]          run against a model branch ('/branch -' clears)
@@ -78,7 +78,9 @@ type Session struct {
 	// Clip copies text to the clipboard.
 	Clip func(string) error
 
-	Conv       string
+	Conv string
+	// ConvURL is the conversation's page in the Omni app, when known.
+	ConvURL    string
 	LastJob    string
 	LastResult *JobResult
 	Answers    []string
@@ -120,7 +122,7 @@ func (s *Session) SetModel(id, name string) Block {
 }
 
 func (s *Session) reset() {
-	s.Conv, s.Answers, s.Transcript, s.LastResult = "", nil, nil, nil
+	s.Conv, s.ConvURL, s.Answers, s.Transcript, s.LastResult = "", "", nil, nil, nil
 }
 
 // MatchModel finds the model arg names: by id, by 1-based position in the
@@ -194,6 +196,9 @@ func (s *Session) Prepare(prompt string) (SubmitRequest, []string, error) {
 // Submitted records that a prompt's job was started.
 func (s *Session) Submitted(prompt string, resp *SubmitResponse) {
 	s.Conv, s.LastJob = resp.ConversationID, resp.JobID
+	if resp.OmniChatURL != "" {
+		s.ConvURL = resp.OmniChatURL
+	}
 	s.Transcript = append(s.Transcript, Turn{Role: "user", Text: prompt})
 }
 
@@ -207,6 +212,9 @@ func (s *Session) Abandon() {
 // Completed records a job's answer and returns what to show for it.
 func (s *Session) Completed(res *JobResult) []Block {
 	s.LastResult = res
+	if res.OmniChatURL != "" {
+		s.ConvURL = res.OmniChatURL
+	}
 	answer := res.Answer()
 	s.Answers = append(s.Answers, answer)
 	s.Transcript = append(s.Transcript, Turn{Role: "assistant", Text: answer})
@@ -280,6 +288,9 @@ func (s *Session) Resume(r *Resumed) []Block {
 		s.Transcript = append(s.Transcript, Turn{Role: m.Role, Text: m.Text})
 		if m.Role == "assistant" {
 			s.Answers = append(s.Answers, m.Text)
+		}
+		if m.OmniChatURL != "" {
+			s.ConvURL = m.OmniChatURL
 		}
 	}
 	if r.LastJob != "" {
@@ -360,10 +371,10 @@ func (s *Session) Command(line string) (Outcome, bool) {
 	case "/status":
 		return show(s.status()), true
 	case "/open":
-		if s.LastResult == nil || s.LastResult.OmniChatURL == "" {
-			return note("no link for the last answer"), true
+		if s.ConvURL == "" {
+			return note("no link for this conversation yet"), true
 		}
-		return show(s.LastResult.OmniChatURL), true
+		return show(s.ConvURL), true
 	case "/queries":
 		qs := s.queries()
 		if len(qs) == 0 {

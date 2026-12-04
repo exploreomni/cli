@@ -85,7 +85,7 @@ func TestTUIAskShowsAnswer(t *testing.T) {
 	s := NewSession("", NewStore(t.TempDir()))
 	s.SetModel("model-1", "Sales")
 	h := newHarness(t, c, s)
-	h.wantScreen("Sales ─", "default · topic: auto", "conv new", "enter send", "❯ ")
+	h.wantScreen("Sales ─", "default · topic: auto · branch: main · new conversation", "/help · ctrl+d quit", "❯ ")
 
 	h.typeLine("how many orders")
 	if len(f.submits) != 1 || f.submits[0].Prompt != "how many orders" {
@@ -97,7 +97,12 @@ func TestTUIAskShowsAnswer(t *testing.T) {
 	if h.m.busy() || h.m.input.Value() != "" {
 		t.Errorf("after the answer: busy %v, input %q", h.m.busy(), h.m.input.Value())
 	}
-	h.wantScreen("how many orders", "There were 42 orders.", "Mon", "conv conv-1", "topic: Orders", "answered in 0s")
+	h.wantScreen("how many orders", "There were 42 orders.", "Mon", "topic: Orders", "answered in 0s")
+	// The footer carries the conversation's ID as a link to it in Omni.
+	lines := strings.Split(h.screen(), "\n")
+	if footer := lines[len(lines)-1]; !strings.Contains(footer, "\x1b]8;;https://example.omniapp.co/chat/conv-1") || !strings.Contains(ansi.Strip(footer), "branch: main · conv-1") {
+		t.Errorf("footer = %q, want the conversation ID linked to Omni", footer)
+	}
 	if len(s.Transcript) != 2 || s.Conv != "conv-1" {
 		t.Errorf("transcript = %+v, conv %q", s.Transcript, s.Conv)
 	}
@@ -228,13 +233,16 @@ func TestTUIResume(t *testing.T) {
 	if h.m.picker != nil || s.Conv != "conv-1" || s.Model != "model-9" {
 		t.Fatalf("after resume: picker %v conv %q model %q", h.m.picker != nil, s.Conv, s.Model)
 	}
-	h.wantScreen("how many orders", "There were 42 orders.", "resumed conv-1", "conv conv-1")
+	h.wantScreen("how many orders", "There were 42 orders.", "resumed conv-1", "\x1b]8;;https://example.omniapp.co/chat/conv-1")
 
 	h.typeLine("/new")
 	if s.Conv != "" || strings.Contains(h.screen(), "There were 42 orders.") {
 		t.Errorf("/new kept conversation %q or its transcript on screen", s.Conv)
 	}
-	h.wantScreen("new conversation", "conv new")
+	lines := strings.Split(h.screen(), "\n")
+	if footer := lines[len(lines)-1]; strings.Contains(footer, "\x1b]8") || !strings.Contains(footer, "· new conversation") {
+		t.Errorf("footer after /new = %q, want no conversation and no link", footer)
+	}
 
 	// Resuming at start, as --resume=<id> does.
 	s2 := NewSession("", nil)
@@ -332,10 +340,10 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 	}
 
 	// The input sits between two rules, the upper one naming the model, with
-	// the scope and then the hints beneath.
+	// one footer line beneath.
 	h.send(tea.WindowSizeMsg{Width: 90, Height: 24})
 	lines := strings.Split(ansi.Strip(h.screen()), "\n")
-	band := lines[len(lines)-5:]
+	band := lines[len(lines)-4:]
 	if !strings.HasPrefix(band[0], "──") || !strings.HasSuffix(band[0], " Omni Snowflake ─") || lipgloss.Width(band[0]) != 90 {
 		t.Errorf("rule above the input = %q", band[0])
 	}
@@ -345,18 +353,32 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 	if band[2] != strings.Repeat("─", 90) {
 		t.Errorf("rule below the input = %q", band[2])
 	}
-	if band[3] != "  Omni Internal · topic: Orders and fulfilment · branch: feature-branch · conv new" {
-		t.Errorf("scope line = %q", band[3])
-	}
-	if !strings.HasPrefix(band[4], "  enter send") {
-		t.Errorf("hints line = %q", band[4])
-	}
 
-	// A narrow window drops scope fields from the right; a small one, the hints.
-	h.send(tea.WindowSizeMsg{Width: 50, Height: 11})
-	lines = strings.Split(ansi.Strip(h.screen()), "\n")
-	if last := lines[len(lines)-1]; last != "  Omni Internal · topic: Orders and fulfilment" {
-		t.Errorf("last row of a 50x11 window = %q, want the shortened scope line and no hints", last)
+	footer := func(width int) string {
+		h.send(tea.WindowSizeMsg{Width: width, Height: 24})
+		lines := strings.Split(ansi.Strip(h.screen()), "\n")
+		return lines[len(lines)-1]
+	}
+	const scope = "  Omni Internal · topic: Orders and fulfilment · branch: feature-branch · "
+	s.Conv, s.ConvURL = "2ade1645-2428-4786-917d-475a9aa4133f", "https://omni.example/chat/2ade1645-2428-4786-917d-475a9aa4133f"
+	// Wide: the whole ID, and the hint at the right edge.
+	if got := footer(140); !strings.HasPrefix(got, scope+s.Conv+" ") || !strings.HasSuffix(got, "/help · ctrl+d quit") || lipgloss.Width(got) != 140 {
+		t.Errorf("footer at 140 = %q", got)
+	}
+	// No room for the hint, then none for the whole ID, then none for the ID.
+	if got := footer(112); got != scope+s.Conv {
+		t.Errorf("footer at 112 = %q", got)
+	}
+	if got := footer(90); got != scope+"2ade1645" {
+		t.Errorf("footer at 90 = %q", got)
+	}
+	if got := footer(50); got != "  Omni Internal · topic: Orders and fulfilment" {
+		t.Errorf("footer at 50 = %q", got)
+	}
+	// The link wraps the ID however much of it is shown.
+	h.send(tea.WindowSizeMsg{Width: 90, Height: 24})
+	if !strings.Contains(h.screen(), "\x1b]8;;"+s.ConvURL) {
+		t.Errorf("shortened conversation ID is not a link:\n%q", h.screen())
 	}
 }
 
@@ -487,7 +509,7 @@ func TestTUIWheelScrollsConversationArrowsRecallHistory(t *testing.T) {
 	if h.m.input.Value() != "" {
 		t.Errorf("wheel changed the input to %q", h.m.input.Value())
 	}
-	h.wantScreen("↓ more below", "❯ ", "enter send")
+	h.wantScreen("↓ more below", "❯ ", "ctrl+d quit")
 	if strings.Contains(h.screen(), "line 59") {
 		t.Errorf("the last line is still showing after scrolling up")
 	}

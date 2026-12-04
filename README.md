@@ -206,6 +206,8 @@ At a terminal the chat is full-screen:
 | `Esc`, `Ctrl+C` | Cancel the running job |
 | `Ctrl+D`, or `Ctrl+C` on an empty input | Quit |
 
+The line under the input names the profile, topic and branch, then the conversation's ID, which is a link to the conversation in Omni in terminals that support hyperlinks.
+
 The chat takes the mouse so the wheel scrolls the conversation. To select text, hold your terminal's modifier key while dragging (often Option on macOS and Shift elsewhere); `/copy` puts a whole answer on the clipboard.
 
 Commands inside the chat:
@@ -219,7 +221,7 @@ Commands inside the chat:
 | `/history` | Show the conversation again |
 | `/queries`, `/csv [path]` | Show the queries the last answer ran; print or save its result rows |
 | `/copy [n\|sql\|csv]` | Copy an answer, the last query as JSON, or its rows as CSV |
-| `/open` | Print the Omni link for the last answer |
+| `/open` | Print the conversation's link in Omni |
 | `/export [path]` | Write the conversation as markdown |
 | `/status`, `/cancel`, `/help`, `/exit` | Show the current scope, cancel the job, list commands, leave |
 

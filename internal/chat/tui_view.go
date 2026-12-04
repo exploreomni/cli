@@ -12,7 +12,8 @@ import (
 	"github.com/exploreomni/omni-cli/internal/output"
 )
 
-const hints = "enter send · alt+enter newline · ↑↓ history · wheel scroll · /help · ctrl+d quit"
+// footerHint is shown at the right of the footer when there is room.
+const footerHint = "/help · ctrl+d quit"
 
 // View draws the chat on the alternate screen, where the input stays put
 // while the conversation scrolls. The mouse is reported to the chat so the
@@ -37,25 +38,13 @@ func (m *tui) screen() string {
 		m.modelRule(),
 		m.input.View(),
 		output.Dim(strings.Repeat("─", m.width)),
-		m.scopeLine(),
-	}
-	if m.footerRows() > 1 {
-		rows = append(rows, output.Dim(ansi.Truncate(footerIndent+hints, m.width, "…")))
+		m.footer(),
 	}
 	return strings.Join(rows, "\n")
 }
 
 // footerIndent lines the footer up with the text of the input above it.
 const footerIndent = "  "
-
-// footerRows is how many rows sit under the input: what the chat is asking
-// against, and the key hints when the window has room for them.
-func (m *tui) footerRows() int {
-	if m.width >= 40 && m.height >= 12 {
-		return 2
-	}
-	return 1
-}
 
 // modelRule is the rule above the input, with the model's name set into its
 // right end.
@@ -74,25 +63,39 @@ func (m *tui) modelRule() string {
 	return output.Dim(strings.Repeat("─", lead)+" ") + output.Accent(label) + output.Dim(" ─")
 }
 
-// scopeLine names the profile, topic, branch and conversation, dropping
-// fields from the right until it fits the window.
-func (m *tui) scopeLine() string {
+// footer is the line under the input: the profile, topic and branch, then
+// the conversation's ID as a link to it in Omni, with a hint at the right when
+// there is room. A window too narrow for the whole ID shows a short one, and
+// one narrower still drops fields from the right.
+func (m *tui) footer() string {
 	s := m.session
 	fields := []string{
 		output.SingleLine(s.Profile),
 		"topic: " + output.SingleLine(orDefault(s.Topic, "auto")),
 		"branch: " + output.SingleLine(orDefault(s.Branch, "main")),
-		"conv " + orDefault(shortID(s.Conv), "new"),
 	}
-	line := footerIndent + fields[0]
-	for _, f := range fields[1:] {
-		next := line + " · " + f
-		if lipgloss.Width(next) > m.width {
-			break
+	left := footerIndent + strings.Join(fields, " · ")
+	conv := output.SingleLine(orDefault(s.Conv, "new conversation"))
+	if lipgloss.Width(left+" · "+conv) > m.width {
+		conv = shortID(conv)
+	}
+	if lipgloss.Width(left+" · "+conv) > m.width {
+		// No room for the conversation: keep what fits of the rest.
+		line := footerIndent + fields[0]
+		for _, f := range fields[1:] {
+			if lipgloss.Width(line+" · "+f) > m.width {
+				break
+			}
+			line += " · " + f
 		}
-		line = next
+		return output.Dim(ansi.Truncate(line, m.width, "…"))
 	}
-	return output.Dim(ansi.Truncate(line, m.width, "…"))
+	line := output.Dim(left+" · ") + output.Link(output.Dim(conv), s.ConvURL)
+	used := lipgloss.Width(left + " · " + conv)
+	if gap := m.width - used - lipgloss.Width(footerHint); gap >= 3 {
+		line += strings.Repeat(" ", gap) + output.Dim(footerHint)
+	}
+	return line
 }
 
 // statusLine shows what is in flight; when nothing is, how the last question

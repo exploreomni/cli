@@ -57,7 +57,7 @@ func RowsTable(headers []string, rows [][]string, width int) string {
 		for i := 0; i < n; i++ {
 			switch {
 			case width > 0 && isURL(r[i]):
-				r[i] = ansi.SetHyperlink(r[i]) + cutLeft(r[i], widths[i]) + ansi.ResetHyperlink()
+				r[i] = Link(cutLeft(r[i], widths[i]), r[i])
 			default:
 				r[i] = truncateCells(r[i], widths[i])
 			}
@@ -164,6 +164,17 @@ func cutLeft(s string, max int) string {
 		r = r[1:]
 	}
 	return "…" + string(r)
+}
+
+// Link makes text a terminal hyperlink to url, which a terminal that supports
+// them opens on click. Text is returned as it is when url is not an http(s)
+// URL.
+func Link(text, url string) string {
+	url = singleLine(url)
+	if !isURL(url) {
+		return text
+	}
+	return ansi.SetHyperlink(url) + text + ansi.ResetHyperlink()
 }
 
 func isURL(s string) bool {

@@ -104,7 +104,7 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/conversations/conv-1":
 		reply(map[string]any{"id": "conv-1", "messages": []any{
 			map[string]any{"role": "user", "text": "how many orders", "jobId": nil},
-			map[string]any{"role": "assistant", "text": "There were **42** orders.", "jobId": "job-1"},
+			map[string]any{"role": "assistant", "text": "There were **42** orders.", "jobId": "job-1", "omniChatUrl": "https://example.omniapp.co/chat/conv-1"},
 		}})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/models":
 		if r.URL.Query().Get("explorable") != "true" {

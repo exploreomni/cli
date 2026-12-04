@@ -635,7 +635,7 @@ func (m *tui) layout() {
 	// Below the transcript: the status line, a rule either side of the input,
 	// and the footer.
 	m.view.SetWidth(m.width)
-	m.view.SetHeight(max(m.height-m.input.Height()-3-m.footerRows(), 1))
+	m.view.SetHeight(max(m.height-m.input.Height()-4, 1))
 	if m.picker != nil {
 		m.picker.resize(m.width, m.height)
 	}
