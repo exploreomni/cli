@@ -1529,7 +1529,7 @@ func TestGenerateCommands_QueryParamCollidingWithShorthand(t *testing.T) {
 	}
 
 	// The shorthand keeps --color; the query param moves to --param-color.
-	if f := cmd.Flags().Lookup("color"); f == nil || f.Usage != "hex color (e.g. #0366d6)"+bodyExclusiveSuffix {
+	if f := cmd.Flags().Lookup("color"); f == nil || f.Usage != "hex color (e.g. #0366d6)"+bodyMergeSuffix {
 		t.Fatalf("--color should still be the body shorthand, got %#v", f)
 	}
 	param := cmd.Flags().Lookup("param-color")

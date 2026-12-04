@@ -201,11 +201,6 @@ available; binary values in its JSON object are interpreted as file paths.
                   For multipart/form-data endpoints (uploads create, uploads
                   replace-data) the JSON is a map of field values; binary
                   fields take file paths.
-  --body-file FIELD=PATH
-                  Set a JSON body field to a file's raw text (repeatable;
-                  merges with --body and shorthand flags, supports dotted paths
-                  like app.html=app.html and "-" for stdin). Avoids manual JSON
-                  escaping for HTML, YAML, SQL, Markdown, or CSV payloads.
   --schema        Print args, flags, body schema + example, and response shape,
                   then exit (works on every API command)
   --field PATH    With --schema: drill into a dotted field path of the body
@@ -231,8 +226,13 @@ available; binary values in its JSON object are interpreted as file paths.
 - Flag names are kebab-case, and spelling is forgiving: case, dashes and
   underscores are ignored, so --branch-id, --branchId, --branch_id and
   --branchid all mean the same flag. --help always shows the canonical form.
-- Promoted field flags (e.g. --name, --summary) are mutually exclusive with
-  --body: using both is an error, not a merge. Pick one and put every field there.
+- Promoted field flags (e.g. --name, --summary) can be combined with --body:
+  they are merged into the JSON object and win over the same field there.
+- Large text fields have flags that read a file the way --body does, so you
+  never escape HTML/JS into a JSON string: @path reads a file, @- reads stdin.
+    omni documents put-app-auto-draft <id> --html @app.html
+    omni documents put-app-auto-draft <id> --html @app.html --settings @settings.json
+    omni documents v2-create <model-id> "My App" --app-html @app.html
 - Run "omni <group> --help" to see all commands in a group.
 - Run "omni <group> <command> --help" to see flags for a specific command.
 `

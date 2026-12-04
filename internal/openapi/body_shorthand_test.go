@@ -2,6 +2,8 @@ package openapi
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -776,57 +778,54 @@ func TestShorthand_BothBodyFlagsError(t *testing.T) {
 	}
 }
 
-// Combining a promoted shorthand flag with --body is an error: the raw body
-// is sent verbatim, so a silently-dropped flag (e.g. --branch-id) would
-// produce a request the user didn't intend.
-func TestShorthand_BodyWithShorthandFlagErrors(t *testing.T) {
-	exec := func(req APIRequest) error { return nil }
+// A promoted flag combined with --body is merged into the JSON and wins over
+// the same field there; fields the flag doesn't name are kept.
+func TestShorthand_BodyWithShorthandFlagMerges(t *testing.T) {
+	var captured APIRequest
+	exec := func(req APIRequest) error { captured = req; return nil }
 
-	op := &operationInfo{
-		Tag:         "Documents",
-		OperationID: "documentsV2PatchDraft",
-		Method:      "PATCH",
-		Path:        "/api/v2/documents/{identifier}/draft",
-		PathParams:  []paramInfo{{Name: "identifier", In: "path"}},
-		HasBody:     true,
-	}
-
+	op := operationFromRealSpec(t, "documentsV2PatchDraft")
 	cmd := buildCommand(op, exec)
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
-	cmd.SetArgs([]string{"doc-123", "--branch-id", "b-1", "--body", `{"name":"x"}`})
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("expected error when --branch-id is combined with --body")
+	cmd.SetArgs([]string{"doc-123", "--branch-id", "b-1", "--name", "flag", "--body", `{"name":"body","description":"kept","n":12345678901234567890}`})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
 	}
-	if !strings.Contains(err.Error(), "--branch-id") {
-		t.Errorf("error = %q, want it to name --branch-id", err.Error())
+	want := `{"branchId":"b-1","description":"kept","n":12345678901234567890,"name":"flag"}`
+	if string(captured.Body) != want {
+		t.Errorf("body = %s, want %s", captured.Body, want)
 	}
 }
 
-// The conflict check also covers the hidden --json-body alias.
-func TestShorthand_JsonBodyWithShorthandFlagErrors(t *testing.T) {
-	exec := func(req APIRequest) error { return nil }
+// The merge also covers the hidden --json-body alias.
+func TestShorthand_JsonBodyWithShorthandFlagMerges(t *testing.T) {
+	var captured APIRequest
+	exec := func(req APIRequest) error { captured = req; return nil }
 
-	op := &operationInfo{
-		Tag:         "Documents",
-		OperationID: "documentsV2PatchDraft",
-		Method:      "PATCH",
-		Path:        "/api/v2/documents/{identifier}/draft",
-		PathParams:  []paramInfo{{Name: "identifier", In: "path"}},
-		HasBody:     true,
-	}
-
+	op := operationFromRealSpec(t, "documentsV2PatchDraft")
 	cmd := buildCommand(op, exec)
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	cmd.SetArgs([]string{"doc-123", "--summary", "s", "--json-body", `{"name":"x"}`})
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("expected error when --summary is combined with --json-body")
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
 	}
-	if !strings.Contains(err.Error(), "--summary") {
-		t.Errorf("error = %q, want it to name --summary", err.Error())
+	if want := `{"name":"x","summary":"s"}`; string(captured.Body) != want {
+		t.Errorf("body = %s, want %s", captured.Body, want)
+	}
+}
+
+// Only a JSON object can take promoted fields.
+func TestShorthand_BodyMergeNeedsObject(t *testing.T) {
+	op := operationFromRealSpec(t, "documentsV2PatchDraft")
+	cmd := buildCommand(op, func(req APIRequest) error { t.Fatal("executor should not run"); return nil })
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"doc-123", "--name", "n", "--body", `[1,2]`})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "must be a JSON object") {
+		t.Fatalf("err = %v, want a JSON-object error", err)
 	}
 }
 
@@ -888,49 +887,11 @@ func TestShorthand_HelpContainsExamples(t *testing.T) {
 	}
 }
 
-// Promoted flags are rejected at runtime when --body is also given (see
-// TestShorthand_BodyWithShorthandFlagErrors). The help text has to say so, from
-// both sides: on every promoted flag, and on --body itself.
-func TestShorthand_PromotedFlagsDeclareBodyExclusivity(t *testing.T) {
-	exec := func(req APIRequest) error { return nil }
-
-	// Built from the real spec so promoted flags get their schema-derived
-	// types, matching what a user actually sees in --help.
-	op := operationFromRealSpec(t, "documentsV2PatchDraft")
-
-	cmd := buildCommand(op, exec)
-	sh := GetBodyShorthand(op.OperationID)
-
-	for _, f := range sh.Flags {
-		flag := cmd.Flags().Lookup(f.FlagName)
-		if flag == nil {
-			t.Fatalf("missing promoted flag --%s", f.FlagName)
-		}
-		if !strings.HasSuffix(flag.Usage, "(cannot be combined with --body)") {
-			t.Errorf("--%s usage = %q, want the --body exclusivity note", f.FlagName, flag.Usage)
-		}
-		if !strings.Contains(flag.Usage, f.Description) {
-			t.Errorf("--%s usage = %q, want it to keep its description", f.FlagName, flag.Usage)
-		}
-	}
-
-	bodyFlag := cmd.Flags().Lookup("body")
-	if bodyFlag == nil {
-		t.Fatal("missing --body flag")
-	}
-	if !strings.Contains(bodyFlag.Usage, "cannot be combined") {
-		t.Errorf("--body usage = %q, want it to mention the promoted-flag conflict", bodyFlag.Usage)
-	}
-}
-
-// Every promoted flag on every registered shorthand carries the note, and
-// commands with no promoted flags leave --body's description alone.
-//
-// Flag types come from the request schema, so this walks the real spec and
-// asserts the note lands regardless of the type Cobra ends up printing —
-// including the boolean-typed flags, which are registered through the same
-// custom flag.Value as the string ones.
-func TestShorthand_BodyExclusivityNoteEverywhere(t *testing.T) {
+// Promoted flags merge into --body (see TestShorthand_BodyWithShorthandFlagMerges).
+// The help text has to say so, from both sides: on every promoted flag, and on
+// --body itself. Flag types come from the request schema, so this walks the
+// real spec and asserts the note lands regardless of the type Cobra prints.
+func TestShorthand_BodyMergeNoteEverywhere(t *testing.T) {
 	ops := operationsFromRealSpec(t)
 	sawBooleanFlag := false
 
@@ -951,18 +912,22 @@ func TestShorthand_BodyExclusivityNoteEverywhere(t *testing.T) {
 			if flag.Value.Type() == "boolean" {
 				sawBooleanFlag = true
 			}
-			if !strings.HasSuffix(flag.Usage, bodyExclusiveSuffix) {
+			if !strings.HasSuffix(flag.Usage, bodyMergeSuffix) {
 				t.Errorf("%s: --%s (type %s) usage = %q, want suffix %q",
-					opID, f.FlagName, flag.Value.Type(), flag.Usage, bodyExclusiveSuffix)
+					opID, f.FlagName, flag.Value.Type(), flag.Usage, bodyMergeSuffix)
 			}
 			if !strings.Contains(flag.Usage, f.Description) {
 				t.Errorf("%s: --%s usage = %q, want it to keep its description", opID, f.FlagName, flag.Usage)
 			}
+			if f.Input != "" && !strings.Contains(flag.Usage, "@path") {
+				t.Errorf("%s: --%s usage = %q, want it to mention @path", opID, f.FlagName, flag.Usage)
+			}
 		}
 
 		bodyUsage := cmd.Flags().Lookup("body").Usage
-		if len(sh.Flags) == 0 && strings.Contains(bodyUsage, "cannot be combined") {
-			t.Errorf("%s: --body usage = %q, want no conflict note (no promoted flags)", opID, bodyUsage)
+		hasNote := strings.Contains(bodyUsage, "merged into it")
+		if hasNote != (len(sh.Flags) > 0) {
+			t.Errorf("%s: --body usage = %q, merge note present = %v, want %v", opID, bodyUsage, hasNote, len(sh.Flags) > 0)
 		}
 	}
 
@@ -970,6 +935,159 @@ func TestShorthand_BodyExclusivityNoteEverywhere(t *testing.T) {
 	// if schema-derived typing ever stops resolving.
 	if !sawBooleanFlag {
 		t.Error("expected at least one boolean-typed promoted flag (e.g. --run-query); schema typing may have regressed")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// App shorthands: --html / --settings / --html-edits read @file like --body.
+// ---------------------------------------------------------------------------
+
+func writeTemp(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func runShorthand(t *testing.T, opID string, args ...string) (APIRequest, error) {
+	t.Helper()
+	var captured APIRequest
+	cmd := buildCommand(operationFromRealSpec(t, opID), func(req APIRequest) error { captured = req; return nil })
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs(args)
+	return captured, cmd.Execute()
+}
+
+func TestShorthand_PutAppHTMLFromFile(t *testing.T) {
+	html := "<!DOCTYPE html>\n<script>const re = /\\s+/; if (a < b && c > d) {}</script>\n"
+	path := writeTemp(t, "app.html", html)
+
+	req, err := runShorthand(t, "documentsPutAppAutoDraft", "doc-1", "--html", "@"+path)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if req.Path != "/api/v2/documents/doc-1/draft/app" {
+		t.Errorf("path = %q", req.Path)
+	}
+	if strings.Contains(string(req.Body), `\u003c`) {
+		t.Errorf("body HTML-escaped markup: %s", req.Body)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(req.Body, &got); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if got["html"] != html {
+		t.Errorf("html = %q, want the file's bytes %q", got["html"], html)
+	}
+}
+
+func TestShorthand_PutAppHTMLLiteral(t *testing.T) {
+	req, err := runShorthand(t, "documentsPutApp", "doc-1", "draft-2", "--html", "<p>hi</p>")
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"html":"<p>hi</p>"}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+}
+
+func TestShorthand_PutAppSettingsInlineAndFile(t *testing.T) {
+	path := writeTemp(t, "settings.json", `{"allowDownloads":true}`)
+	req, err := runShorthand(t, "documentsPutAppAutoDraft", "doc-1", "--html", "<p/>", "--settings", "@"+path)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"html":"<p/>","settings":{"allowDownloads":true}}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+
+	req, err = runShorthand(t, "documentsPutAppAutoDraft", "doc-1", "--html", "<p/>", "--settings", `{"allowClipboard":true}`)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"html":"<p/>","settings":{"allowClipboard":true}}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+}
+
+func TestShorthand_PutAppSettingsInvalidJSON(t *testing.T) {
+	_, err := runShorthand(t, "documentsPutAppAutoDraft", "doc-1", "--html", "<p/>", "--settings", "{nope")
+	if err == nil || !strings.Contains(err.Error(), "--settings expects JSON") {
+		t.Fatalf("err = %v, want a --settings JSON error", err)
+	}
+}
+
+// The shorthand flag wins over the same field in --body.
+func TestShorthand_PutAppHTMLOverridesBody(t *testing.T) {
+	path := writeTemp(t, "app.html", "<p>file</p>")
+	req, err := runShorthand(t, "documentsPutAppAutoDraft", "doc-1",
+		"--body", `{"html":"<p>body</p>","settings":{"allowDownloads":true}}`, "--html", "@"+path)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"html":"<p>file</p>","settings":{"allowDownloads":true}}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+}
+
+func TestShorthand_FlagInputErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing file", []string{"--html", "@/no/such/app.html"}, "not found"},
+		{"empty path", []string{"--html", "@"}, "no file path"},
+		{"empty file", []string{"--html", "@" + writeTemp(t, "empty.html", "  \n")}, "nothing read"},
+		{"two stdin flags", []string{"--html", "@-", "--settings", "@-"}, "both read stdin"},
+		{"body and flag on stdin", []string{"--body", "-", "--html", "@-"}, "both read stdin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runShorthand(t, "documentsPutAppAutoDraft", append([]string{"doc-1"}, tc.args...)...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestShorthand_PatchAppHTMLEdits(t *testing.T) {
+	path := writeTemp(t, "edits.json", `[{"oldText":"a","newText":"b"}]`)
+	req, err := runShorthand(t, "documentsPatchAppAutoDraft", "doc-1", "--html-edits", "@"+path)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"htmlEdits":[{"newText":"b","oldText":"a"}]}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+}
+
+// Dotted field paths build nested objects, and merge into an existing one.
+func TestShorthand_V2CreateAppHTML(t *testing.T) {
+	path := writeTemp(t, "app.html", "<p>app</p>")
+	req, err := runShorthand(t, "documentsV2Create", "model-1", "My App", "--app-html", "@"+path)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"app":{"html":"<p>app</p>"},"modelId":"model-1","name":"My App"}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+
+	req, err = runShorthand(t, "documentsV2Create",
+		"--body", `{"modelId":"m","name":"n","app":{"settings":{"allowDownloads":true}}}`, "--app-html", "@"+path)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"app":{"html":"<p>app</p>","settings":{"allowDownloads":true}},"modelId":"m","name":"n"}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
+	}
+
+	_, err = runShorthand(t, "documentsV2Create", "--body", `{"app":"x"}`, "--app-html", "@"+path)
+	if err == nil || !strings.Contains(err.Error(), "not an object") {
+		t.Fatalf("err = %v, want a not-an-object error", err)
 	}
 }
 
@@ -1023,8 +1141,8 @@ func TestShorthand_RegistryNotEmpty(t *testing.T) {
 	if len(bodyShorthands) == 0 {
 		t.Fatal("bodyShorthands registry is empty")
 	}
-	if len(bodyShorthands) != 18 {
-		t.Errorf("expected 18 shorthand entries, got %d", len(bodyShorthands))
+	if len(bodyShorthands) != 22 {
+		t.Errorf("expected 22 shorthand entries, got %d", len(bodyShorthands))
 	}
 }
 
