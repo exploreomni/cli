@@ -99,7 +99,7 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/conversations":
 		f.pageSizes = append(f.pageSizes, r.URL.Query().Get("pageSize"))
 		reply(map[string]any{"records": []any{
-			map[string]any{"id": "conv-1", "name": nil, "lastPrompt": "how many\norders", "updatedAt": "2026-12-01T10:20:30Z"},
+			map[string]any{"id": "conv-1", "name": nil, "lastPrompt": "how many\norders", "createdAt": "2026-12-01T09:05:00Z", "updatedAt": "2026-12-01T10:20:30Z"},
 		}})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/conversations/conv-1":
 		reply(map[string]any{"id": "conv-1", "messages": []any{

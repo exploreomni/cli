@@ -185,10 +185,13 @@ type ConversationSummary struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	LastPrompt string `json:"lastPrompt"`
+	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 }
 
-// Label is the conversation's name, else its last prompt, on one line.
+// Label is the conversation's name, else its most recent prompt, on one line.
+// The list carries no earlier prompts, so a conversation with several
+// questions is known by its latest.
 func (c ConversationSummary) Label() string {
 	label := c.Name
 	if label == "" {

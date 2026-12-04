@@ -53,7 +53,13 @@ func newModelPicker(models []Model, current string, dark bool, width, height int
 func newConversationPicker(convs []ConversationSummary, dark bool, width, height int) *picker {
 	items := make([]list.Item, len(convs))
 	for i, c := range convs {
-		items[i] = pickerItem{title: orDefault(c.Label(), "(untitled)"), desc: output.SingleLine(shortTime(c.UpdatedAt)), convID: c.ID}
+		// The title is the latest message, so say so, and when the
+		// conversation began: its first question is not in the list.
+		desc := "last message " + shortTime(c.UpdatedAt)
+		if c.CreatedAt != "" {
+			desc += " · started " + shortTime(c.CreatedAt)
+		}
+		items[i] = pickerItem{title: orDefault(c.Label(), "(untitled)"), desc: output.SingleLine(desc), convID: c.ID}
 	}
 	return newPicker("Resume a conversation", items, 0, dark, width, height)
 }

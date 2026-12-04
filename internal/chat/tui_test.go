@@ -219,7 +219,7 @@ func TestTUIResume(t *testing.T) {
 	s := NewSession("", nil)
 	h := newHarness(t, c, s)
 	h.typeLine("/resume")
-	h.wantScreen("Resume a conversation", "how many orders", "2026-12-01 02:20")
+	h.wantScreen("Resume a conversation", "how many orders", "last message 2026-12-01 02:20 · started 2026-12-01 01:05")
 	if len(f.pageSizes) != 1 || f.pageSizes[0] != "100" {
 		t.Errorf("conversations requested with pageSize %q, want one request for 100", f.pageSizes)
 	}
