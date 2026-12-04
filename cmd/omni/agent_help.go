@@ -136,7 +136,7 @@ Multipart body fields are generated as flags; binary fields take file paths.
   embed         Embed management
   folders       Folder operations
   labels        Label management
-  models        List models, manage topics/views/fields, YAML
+  models        List models, manage topics/views/fields, YAML, Ossie export/import
   query         Execute and wait for semantic queries
   scim          SCIM user/group provisioning
   schedules     Manage delivery schedules

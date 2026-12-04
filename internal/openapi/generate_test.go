@@ -138,6 +138,30 @@ func TestCommandNameSpecRenames(t *testing.T) {
 	}
 }
 
+// TestOssieCommandsLiveUnderModels pins the Ossie commands to the models
+// group. The endpoints are served under /api/unstable today and carry the
+// Unstable tag second. The group comes from an operation's first tag and the
+// name from its operationId, never from the path, so the commands keep their
+// names when the endpoints move to a stable path. This test fails if a spec
+// sync would rename or move them.
+func TestOssieCommandsLiveUnderModels(t *testing.T) {
+	want := map[string]string{
+		"modelsOssieExport": "models/ossie-export",
+		"modelsOssieImport": "models/ossie-import",
+	}
+	got := map[string]string{}
+	for _, sop := range parseSpecOperations(t, loadSpec(t)) {
+		if _, ok := want[sop.OperationID]; ok {
+			got[sop.OperationID] = slugify(sop.Tag) + "/" + commandName(&operationInfo{Tag: sop.Tag, OperationID: sop.OperationID, Method: sop.Method, Path: sop.Path})
+		}
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s generates %q, want %q", id, got[id], w)
+		}
+	}
+}
+
 // deprecatedMsg returns a message string for deprecated operations (shown by
 // cobra when --help is used) or empty string for non-deprecated ones.
 func TestDeprecatedMsg(t *testing.T) {
