@@ -157,6 +157,7 @@ Multipart body fields are generated as flags; binary fields take file paths.
   user-attributes  User attribute definitions
   users         User/group role management, set user attribute values
   config        CLI configuration profiles
+  chat          Interactive conversation with Omni AI, for a person at a terminal
   update        Check for CLI updates
 
 ## Discovering request and response shapes

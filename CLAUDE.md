@@ -13,11 +13,13 @@ cmd/omni/                  # Entry point + hand-written commands
   main.go                  # Root cobra command, spec loading, global flags
   config_commands.go       # config init/show/use (hand-written)
   agent_help.go            # omni agent-help — AI agents should run this first to learn the CLI
+  chat_command.go          # omni chat — conversation with Omni AI (hand-written)
   output.go                # Response formatting
   openapi.json             # Embedded copy of spec (copied by Makefile)
 internal/
   openapi/generate.go      # OpenAPI spec → cobra commands
   auth/auth.go             # Authenticated HTTP requests
+  chat/                    # omni chat: API client, session, markdown rendering, TUI, line mode
   config/config.go         # Profile management, config resolution
   output/output.go         # JSON output helpers
 api/
@@ -66,5 +68,15 @@ Nothing is written to stdout on failure: HTTP ≥400 bodies, error messages, and
 A 2xx body that isn't JSON (e.g. `query run`'s `text/ndjson` stream, or CSV/XLSX when `query run`'s body sets `"resultType"`) is passed through to stdout unchanged and counts as success. The body is read in full before anything is written, so a truncated response never leaves a partial payload on stdout.
 
 A successful `config init` or `config login` at a terminal ends with a welcome banner for the profile just connected (`internal/output/banner.go`: Blobby, the version, the profile's instance and auth method, the working directory). The gate in `cmd/omni/banner.go` is `interactiveHumanOutput` (shared with the update notice: stdout and stderr both TTYs, human output format) plus `bannerOptedOut` (none of `CI`, `TERM=dumb`, `OMNI_NO_BANNER`, or a coding agent's marker variable such as `CLAUDECODE` or `AI_AGENT`) — so agents and scripts never see it, and no other command prints it. The instance field is the endpoint's host alone (`endpointHost`): an endpoint is saved as typed, so its userinfo, path and query never reach the screen. The banner is drawn to the terminal's width (the sky is cropped below 103 columns; under 72 there is no banner) and reads only the saved config: no network, no secrets.
+
+## Chat
+
+`omni chat` (`cmd/omni/chat_command.go`, `internal/chat`) is a hand-written, interactive command over the AI job endpoints: submit a prompt (`POST /api/v1/ai/jobs`), poll the job's status every 2s, then fetch its result. It is not JSON-in, JSON-out: `--format` and `--compact` have no effect on it.
+
+`Session` (`session.go`) holds the conversation and runs the slash commands; `Client` (`client.go`) is the typed API client and re-resolves the token once after a 401, so a session that outlives its OAuth access token keeps working. Two front ends sit on top of them. With stdin and stdout both terminals, `RunTUI` (`tui*.go`) is a full-screen Bubble Tea v2 program. Otherwise `Lines` (`linemode.go`) reads one message per line, writes answers to stdout and progress and errors to stderr, and returns `ErrAskFailed` (exit 1) if any question went unanswered.
+
+The remembered model, topic and branch live per profile in `chat.json` in the config directory, and input history in `chat_history` beside it. Every string from the API is sanitized before it is drawn, in both front ends. Answers are rendered by the in-repo markdown renderer (`markdown.go`); result rows use `output.RowsTable`.
+
+Bubble Tea is v2 (`charm.land/bubbletea/v2`) while `internal/output` uses lipgloss v1. Bubble Tea v1 must not be imported anywhere in the binary: its package `init` queries the terminal's background colour, which would write escape sequences on every `omni` command at a terminal and stall for seconds where the terminal doesn't answer.
 
 A group command with no subcommand (`omni models`) prints its help to stderr and exits 1; an unknown subcommand errors with suggestions, `--help` or not (`omni models list-branches --help` is a typo, not a help request).

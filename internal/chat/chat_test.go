@@ -316,7 +316,7 @@ func TestLoadAttachmentsLimits(t *testing.T) {
 	if err := os.WriteFile(big, make([]byte, maxAttachBytes/2+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LoadAttachments([]string{big, big}); err == nil || !strings.Contains(err.Error(), "16 MB") {
+	if _, _, err := LoadAttachments([]string{big, big}); err == nil || !strings.Contains(err.Error(), "12 MB") {
 		t.Errorf("oversized attachments: err = %v, want the size limit", err)
 	}
 }

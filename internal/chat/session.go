@@ -15,7 +15,7 @@ import (
 
 // Help lists the commands a chat understands.
 const Help = `/help                 this list
-(attach files)        drop or paste an image or PDF path into a message (up to 5, 16 MB total)
+(attach files)        drop or paste an image or PDF path into a message (up to 5, 12 MB total)
 /new  (/clear)        start a new conversation (keeps model, topic, branch)
 /resume [n|id]        pick a recent conversation, or resume one by number or id
 /history              reprint the current conversation

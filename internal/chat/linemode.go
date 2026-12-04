@@ -217,7 +217,7 @@ func (l *Lines) model(ctx context.Context, arg string) {
 			if m.ID == l.Session.Model {
 				mark = "*"
 			}
-			fmt.Fprintf(l.Out, "%s%3d  %s  %s\n", mark, i+1, m.Label(), m.ID)
+			fmt.Fprintf(l.Out, "%s%3d  %s  %s\n", mark, i+1, m.Label(), output.SingleLine(m.ID))
 		}
 		if arg = l.choose("model number (enter to keep): "); arg == "" {
 			return
@@ -251,7 +251,7 @@ func (l *Lines) resume(ctx context.Context, arg string) {
 		}
 		if arg == "" {
 			for i, c := range convs {
-				fmt.Fprintf(l.Out, "%3d  %s  %s\n", i+1, shortTime(c.UpdatedAt), truncate(c.Label(), 70))
+				fmt.Fprintf(l.Out, "%3d  %s  %s\n", i+1, output.SingleLine(shortTime(c.UpdatedAt)), truncate(c.Label(), 70))
 			}
 			if arg = l.choose("conversation number (enter to cancel): "); arg == "" {
 				return

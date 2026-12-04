@@ -3,6 +3,8 @@ package chat
 import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/exploreomni/omni-cli/internal/output"
 )
 
 // pickerItem is one row of a picker: a model or a conversation.
@@ -40,7 +42,7 @@ func newModelPicker(models []Model, current string, dark bool, width, height int
 	items := make([]list.Item, len(models))
 	selected := 0
 	for i := range models {
-		items[i] = pickerItem{title: models[i].Label(), desc: models[i].ID, model: &models[i]}
+		items[i] = pickerItem{title: models[i].Label(), desc: output.SingleLine(models[i].ID), model: &models[i]}
 		if models[i].ID == current {
 			selected = i
 		}
@@ -51,7 +53,7 @@ func newModelPicker(models []Model, current string, dark bool, width, height int
 func newConversationPicker(convs []ConversationSummary, dark bool, width, height int) *picker {
 	items := make([]list.Item, len(convs))
 	for i, c := range convs {
-		items[i] = pickerItem{title: orDefault(c.Label(), "(untitled)"), desc: shortTime(c.UpdatedAt), convID: c.ID}
+		items[i] = pickerItem{title: orDefault(c.Label(), "(untitled)"), desc: output.SingleLine(shortTime(c.UpdatedAt)), convID: c.ID}
 	}
 	return newPicker("Resume a conversation", items, 0, dark, width, height)
 }

@@ -79,7 +79,7 @@ func LoadAttachments(paths []string) ([]Attachment, []string, error) {
 			return nil, nil, err
 		}
 		if total += info.Size(); total > maxAttachBytes {
-			return nil, nil, fmt.Errorf("attachments are over the 16 MB limit the API allows")
+			return nil, nil, fmt.Errorf("attachments are over 12 MB in total, the most the API accepts")
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {

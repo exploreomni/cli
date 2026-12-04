@@ -182,6 +182,55 @@ binary fields are interpreted as file paths:
 omni uploads create --body '{"file":"./people.csv","modelId":"00000000-0000-0000-0000-000000000000"}'
 ```
 
+### Chat with Omni AI
+
+`omni chat` is a conversation with Omni AI in the terminal. Each message runs as an AI job against a model; the answer, the rows of the query it ran and a link to the conversation in Omni are shown when the job finishes, and follow-up messages continue the same conversation.
+
+```bash
+omni chat                         # pick a model on the first question
+omni chat -m <model-id>           # ask a specific model
+omni chat --resume                # pick a recent conversation to continue
+omni chat --resume=<conversation-id>
+```
+
+The model, topic and branch are remembered per profile, so later runs start where the last one left off. The profile is `--profile`, else `OMNI_CHAT_PROFILE`, else the default profile.
+
+At a terminal the chat is full-screen:
+
+| Key | Action |
+|-----|--------|
+| `Enter` | Send the message |
+| `Alt+Enter`, `Ctrl+J`, or a trailing `\` | New line |
+| `Up` / `Down` | Earlier and later messages |
+| `PgUp` / `PgDn`, mouse wheel | Scroll the conversation |
+| `Esc`, `Ctrl+C` | Cancel the running job |
+| `Ctrl+D`, or `Ctrl+C` on an empty input | Quit |
+
+The mouse wheel scrolls the conversation, so selecting text with the mouse needs your terminal's modifier key (often Option on macOS and Shift elsewhere); `/copy` puts an answer on the clipboard directly.
+
+Commands inside the chat:
+
+| Command | Action |
+|---------|--------|
+| `/model [n\|id\|name]` | Pick an explorable model from a list (`/` filters it), or switch to one |
+| `/topic [name]`, `/branch [id]` | Scope questions to a topic or a model branch; `-` clears |
+| `/new` | Start a new conversation, keeping the model, topic and branch |
+| `/resume [n\|id]` | Pick a recent conversation, or resume one by number or ID |
+| `/history` | Show the conversation again |
+| `/queries`, `/csv [path]` | Show the queries the last answer ran; print or save its result rows |
+| `/copy [n\|sql\|csv]` | Copy an answer, the last query as JSON, or its rows as CSV |
+| `/open` | Print the Omni link for the last answer |
+| `/export [path]` | Write the conversation as markdown |
+| `/status`, `/cancel`, `/help`, `/exit` | Show the current scope, cancel the job, list commands, leave |
+
+Any other `/name` is sent to Omni as a saved skill. To attach an image or PDF, drop the file onto the terminal or paste its path into a message (up to 5 files, 12 MB in total).
+
+When input or output is piped, the chat reads one message per line and prints each answer as it arrives, with progress and errors on stderr. It exits non-zero if a question went unanswered:
+
+```bash
+echo "how many users signed up last week?" | omni chat -m <model-id>
+```
+
 ## Shell completions
 
 `omni` supports tab completion for bash, zsh, fish, and PowerShell. Pick your shell below and run the snippet once — tab completion works on every new shell thereafter.
@@ -361,6 +410,7 @@ Piping is fine — `omni ... --chart | less` still draws, since that JSON is aut
 | Variable | Description |
 |----------|-------------|
 | `OMNI_API_TOKEN` | API token for authentication |
+| `OMNI_CHAT_PROFILE` | Profile `omni chat` uses when `--profile` is not given |
 
 ## Development
 
