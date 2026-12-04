@@ -126,6 +126,9 @@ func pipeTable(lines []string, width int) string {
 		for i, c := range cells {
 			c = strings.TrimSpace(c)
 			divider = divider && reDivider.MatchString(c)
+			// A cell holds plain text: a link keeps its label, or its URL
+			// when the two are the same.
+			c = reLink.ReplaceAllString(c, "$1")
 			cells[i] = strings.NewReplacer("**", "", "`", "", `\|`, "|").Replace(c)
 		}
 		if !divider {

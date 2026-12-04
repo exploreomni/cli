@@ -341,3 +341,28 @@ func typed(s string) tea.KeyPressMsg {
 	r := []rune(s)
 	return tea.KeyPressMsg{Code: r[0], Text: s}
 }
+
+func TestTUIWideResultTableFitsWithLinks(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	h := newHarness(t, c, s)
+	csv := "Ticket,Account,Title,Status,Assignee,Created,Link\n" +
+		"88222,Partner Infinite lambda,Latest QS invoicing status inquiry,Waiting on Customer,Jon Bale,2026-12-04 01:19:17.967,https://app.usepylon.com/issues?issueNumber=88222\n" +
+		"88224,Totemic,Client-facing implementation perspective,New,Eoghan McNamara,2026-12-04 01:58:07.988,https://app.usepylon.com/issues?issueNumber=88224\n"
+	h.m.add(Block{Kind: BlockAnswer, Text: "Two tickets.", CSV: csv})
+	screen := h.screen()
+	for i, l := range strings.Split(screen, "\n") {
+		if w := lipgloss.Width(l); w > 80 {
+			t.Errorf("row %d is %d columns wide: %q", i, w, l)
+		}
+	}
+	// One line per ticket, each link whole behind its shortened text.
+	for _, want := range []string{"Jon Bale", "│ 88224  │", "\x1b]8;;https://app.usepylon.com/issues?issueNumber=88222", "…r=88224"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("screen missing %q:\n%s", want, screen)
+		}
+	}
+	if n := strings.Count(screen, "│ 8822"); n != 2 {
+		t.Errorf("tickets take %d table lines, want 2", n)
+	}
+}
