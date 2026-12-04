@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -139,6 +140,27 @@ func MatchModel(models []Model, arg string) (Model, bool) {
 		}
 	}
 	return Model{}, false
+}
+
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// ResolveModel turns what the user gave for a model into a model: an ID is
+// taken as given, and anything else is looked up among the explorable models
+// by ID or by name, ignoring case.
+func ResolveModel(ctx context.Context, c *Client, arg string) (Model, error) {
+	if uuidRE.MatchString(arg) {
+		return Model{ID: arg}, nil
+	}
+	models, err := c.Models(ctx)
+	if err != nil {
+		return Model{}, err
+	}
+	for _, m := range models {
+		if m.ID == arg || strings.EqualFold(m.Name, arg) {
+			return m, nil
+		}
+	}
+	return Model{}, fmt.Errorf("no explorable model with the ID or name %q", arg)
 }
 
 // Prepare builds the request for a prompt, loading any files it names. The

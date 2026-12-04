@@ -25,6 +25,10 @@ func chatServer(t *testing.T, state string, gotModel *string) *httptest.Server {
 			*gotModel = body.ModelID
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"jobId": "j1", "conversationId": "c1"})
+		case r.Method == "GET" && r.URL.Path == "/api/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{"records": []any{
+				map[string]any{"id": "model-7", "name": "Sales"},
+			}})
 		case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/j1":
 			_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "error": map[string]any{"message": "boom"}})
 		case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/j1/result":
@@ -94,6 +98,42 @@ func TestChatCmd_FailedJobExitsNonZero(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "boom") {
 		t.Errorf("failure written to stdout: %q", out)
+	}
+}
+
+func TestChatCmd_ModelByNameAndUnknownModel(t *testing.T) {
+	var gotModel string
+	ts := chatServer(t, "COMPLETE", &gotModel)
+	setEmailLookupEnv(t, ts.URL)
+	t.Setenv("OMNI_CONFIG_DIR", t.TempDir())
+
+	root, _, errOut := newChatRoot("how many?\n")
+	root.SetArgs([]string{"chat", "-m", "sales"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("chat -m <name>: %v\nstderr: %s", err, errOut)
+	}
+	if gotModel != "model-7" {
+		t.Errorf("-m sales submitted modelId %q, want model-7", gotModel)
+	}
+
+	// A profile name given to -m is not a model: refuse it before asking
+	// anything, and don't remember it.
+	gotModel = ""
+	root, _, _ = newChatRoot("how many?\n")
+	root.SetArgs([]string{"chat", "-m", "Omni Internal"})
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), `no explorable model with the ID or name "Omni Internal"`) || !strings.Contains(err.Error(), "--profile") {
+		t.Fatalf("chat -m <not a model> = %v, want an error pointing at --profile", err)
+	}
+	if gotModel != "" {
+		t.Errorf("a question was submitted to %q", gotModel)
+	}
+	gotModel = ""
+	root, _, _ = newChatRoot("again?\n")
+	root.SetArgs([]string{"chat"})
+	_ = root.Execute()
+	if gotModel != "model-7" {
+		t.Errorf("after the refused -m, the remembered model is %q, want model-7", gotModel)
 	}
 }
 

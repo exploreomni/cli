@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 
@@ -50,15 +51,26 @@ went unanswered:
 				}
 			}
 			profile, _ := cmd.Flags().GetString("profile")
-
-			client := chat.NewClient(func() (*config.ResolvedConfig, error) { return resolveConfig(cmd) })
-			session := chat.NewSession(profile, chat.NewStore(config.Dir()))
-			if model != "" {
-				session.SetModel(model, "")
+			if profile == "" {
+				// Name the default profile, so the chat shows and remembers
+				// its scope under the profile actually in use.
+				if cfg, err := config.Load(); err == nil {
+					profile = cfg.DefaultProfile
+				}
 			}
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
+
+			client := chat.NewClient(func() (*config.ResolvedConfig, error) { return resolveConfig(cmd) })
+			session := chat.NewSession(profile, chat.NewStore(config.Dir()))
+			if model != "" {
+				m, err := chat.ResolveModel(ctx, client, model)
+				if err != nil {
+					return fmt.Errorf("--model: %w (profile %s; --profile selects another)", err, session.Profile)
+				}
+				session.SetModel(m.ID, m.Name)
+			}
 
 			err := runChat(ctx, cmd, session, client, resume)
 			if errors.Is(err, chat.ErrAskFailed) {
@@ -68,7 +80,7 @@ went unanswered:
 			return err
 		},
 	}
-	cmd.Flags().StringVarP(&model, "model", "m", "", "ID of the model to ask (default: the one used last with this profile)")
+	cmd.Flags().StringVarP(&model, "model", "m", "", "ID or name of the model to ask (default: the one used last with this profile)")
 	cmd.Flags().StringVar(&resume, "resume", "", "resume a conversation: --resume=<conversation-id>, or --resume to pick from recent ones")
 	cmd.Flags().Lookup("resume").NoOptDefVal = resumePick
 	root.AddCommand(cmd)

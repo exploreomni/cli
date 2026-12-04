@@ -188,7 +188,7 @@ omni uploads create --body '{"file":"./people.csv","modelId":"00000000-0000-0000
 
 ```bash
 omni chat                         # pick a model on the first question
-omni chat -m <model-id>           # ask a specific model
+omni chat -m <model-id-or-name>   # ask a specific model
 omni chat --resume                # pick a recent conversation to continue
 omni chat --resume=<conversation-id>
 ```
