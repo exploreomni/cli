@@ -74,11 +74,16 @@ went unanswered:
 	root.AddCommand(cmd)
 }
 
-// runChat runs the chat line by line over the command's streams.
+// runChat runs the chat full-screen when the command's input and output are
+// both a terminal, and line by line otherwise.
 func runChat(ctx context.Context, cmd *cobra.Command, session *chat.Session, client *chat.Client, resume string) error {
-	stdoutTTY := false
-	if f, ok := cmd.OutOrStdout().(*os.File); ok {
-		stdoutTTY = term.IsTerminal(int(f.Fd()))
+	resumeID, pick := resume, resume == resumePick
+	if pick {
+		resumeID = ""
+	}
+	stdinTTY, stdoutTTY := streamIsTerminal(cmd.InOrStdin()), streamIsTerminal(cmd.OutOrStdout())
+	if stdinTTY && stdoutTTY {
+		return chat.RunTUI(ctx, session, client, resumeID, pick)
 	}
 	lines := &chat.Lines{
 		Session: session,
@@ -90,11 +95,13 @@ func runChat(ctx context.Context, cmd *cobra.Command, session *chat.Session, cli
 		Width:   terminalWidth(),
 	}
 	if resume != "" {
-		id := resume
-		if id == resumePick {
-			id = ""
-		}
-		lines.Resume(ctx, id)
+		lines.Resume(ctx, resumeID)
 	}
 	return lines.Run(ctx)
+}
+
+// streamIsTerminal reports whether a command stream is a terminal.
+func streamIsTerminal(stream any) bool {
+	f, ok := stream.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
