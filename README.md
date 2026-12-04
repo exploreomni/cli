@@ -202,11 +202,11 @@ At a terminal the chat is full-screen:
 | `Enter` | Send the message |
 | `Alt+Enter`, `Ctrl+J`, or a trailing `\` | New line |
 | `Up` / `Down` | Earlier and later messages |
-| `PgUp` / `PgDn` | Scroll the conversation |
+| Mouse wheel, `PgUp` / `PgDn` | Scroll the conversation |
 | `Esc`, `Ctrl+C` | Cancel the running job |
 | `Ctrl+D`, or `Ctrl+C` on an empty input | Quit |
 
-Text is selected and copied with the mouse as in any terminal program; `/copy` puts a whole answer on the clipboard.
+The chat takes the mouse so the wheel scrolls the conversation. To select text, hold your terminal's modifier key while dragging (often Option on macOS and Shift elsewhere); `/copy` puts a whole answer on the clipboard.
 
 Commands inside the chat:
 

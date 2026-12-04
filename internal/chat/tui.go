@@ -255,6 +255,15 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dark = msg.IsDark()
 		m.styleInput()
 		return m, nil
+	case tea.MouseWheelMsg:
+		if m.picker != nil {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.view, cmd = m.view.Update(msg)
+		return m, cmd
+	case tea.MouseMsg:
+		return m, nil // clicks and drags do nothing
 	case tea.KeyPressMsg:
 		if m.picker != nil {
 			return m, m.pickerKey(msg)

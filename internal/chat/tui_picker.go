@@ -18,7 +18,7 @@ func (i pickerItem) Title() string       { return i.title }
 func (i pickerItem) Description() string { return i.desc }
 func (i pickerItem) FilterValue() string { return i.title + " " + i.desc }
 
-// picker is a full-screen list to choose a model or a conversation from,
+// picker is a list to choose a model or a conversation from,
 // filtered by typing.
 type picker struct {
 	list list.Model

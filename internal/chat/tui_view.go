@@ -12,13 +12,15 @@ import (
 	"github.com/exploreomni/omni-cli/internal/output"
 )
 
-const hints = "enter send · alt+enter newline · pgup/pgdn scroll · /help · ctrl+d quit"
+const hints = "enter send · alt+enter newline · ↑↓ history · wheel scroll · /help · ctrl+d quit"
 
-// View draws the chat on the alternate screen. The mouse is left to the
-// terminal, so text is selected and copied the usual way.
+// View draws the chat on the alternate screen, where the input stays put
+// while the conversation scrolls. The mouse is reported to the chat so the
+// wheel scrolls the conversation, leaving Up and Down for the input history.
 func (m *tui) View() tea.View {
 	v := tea.NewView(m.screen())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
@@ -110,7 +112,7 @@ func (m *tui) statusLine() string {
 	case m.loading != "":
 		left = m.loading
 	case !m.view.AtBottom():
-		return output.Dim(ansi.Truncate("↓ more below (pgdn)", m.width, ""))
+		return output.Dim(ansi.Truncate("↓ more below", m.width, ""))
 	default:
 		return output.Dim(ansi.Truncate(m.outcome, m.width, "…"))
 	}

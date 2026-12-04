@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -458,4 +459,55 @@ func TestTUIWideResultTableFitsWithLinks(t *testing.T) {
 func typed(s string) tea.KeyPressMsg {
 	r := []rune(s)
 	return tea.KeyPressMsg{Code: r[0], Text: s}
+}
+
+func TestTUIWheelScrollsConversationArrowsRecallHistory(t *testing.T) {
+	_, c := newFake(t)
+	store := NewStore(t.TempDir())
+	_ = store.AppendHistory("an earlier question")
+	s := NewSession("", store)
+	s.SetModel("model-1", "")
+	h := newHarness(t, c, s)
+	for i := 0; i < 60; i++ {
+		h.m.add(Block{Kind: BlockNote, Text: fmt.Sprintf("line %d", i)})
+	}
+	if v := h.m.View(); !v.AltScreen || v.MouseMode == tea.MouseModeNone {
+		t.Fatalf("alt screen %v, mouse mode %v; want the input pinned and the wheel reported", v.AltScreen, v.MouseMode)
+	}
+	h.wantScreen("line 59", "❯ ")
+	bottom := h.m.view.YOffset()
+
+	// The wheel moves the conversation and leaves the input alone.
+	for i := 0; i < 3; i++ {
+		h.send(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	}
+	if h.m.view.YOffset() >= bottom {
+		t.Errorf("wheel up left the conversation at offset %d (was %d)", h.m.view.YOffset(), bottom)
+	}
+	if h.m.input.Value() != "" {
+		t.Errorf("wheel changed the input to %q", h.m.input.Value())
+	}
+	h.wantScreen("↓ more below", "❯ ", "enter send")
+	if strings.Contains(h.screen(), "line 59") {
+		t.Errorf("the last line is still showing after scrolling up")
+	}
+
+	// Up recalls the previous input and does not scroll.
+	scrolled := h.m.view.YOffset()
+	h.send(tea.KeyPressMsg{Code: tea.KeyUp})
+	if h.m.input.Value() != "an earlier question" || h.m.view.YOffset() != scrolled {
+		t.Errorf("up: input %q, offset %d (was %d)", h.m.input.Value(), h.m.view.YOffset(), scrolled)
+	}
+
+	for i := 0; i < 30; i++ {
+		h.send(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	}
+	if h.m.view.YOffset() != bottom {
+		t.Errorf("wheel down stopped at offset %d, want the bottom %d", h.m.view.YOffset(), bottom)
+	}
+	// A click or drag is ignored.
+	h.send(tea.MouseClickMsg{Button: tea.MouseLeft, X: 3, Y: 3})
+	if h.m.view.YOffset() != bottom || h.m.input.Value() != "an earlier question" {
+		t.Error("a click moved the conversation or changed the input")
+	}
 }
