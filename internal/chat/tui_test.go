@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // harness drives a tui the way the Bubble Tea runtime would, minus the
@@ -54,7 +55,7 @@ func (h *harness) run(cmd tea.Cmd) {
 		for _, c := range msg {
 			h.run(c)
 		}
-	case submittedMsg, statusMsg, pollMsg, resultMsg, cancelledMsg, modelsMsg, conversationsMsg, resumedMsg:
+	case submittedMsg, statusMsg, pollMsg, resultMsg, cancelledMsg, modelsMsg, modelNameMsg, conversationsMsg, resumedMsg:
 		h.send(msg)
 	}
 }
@@ -83,7 +84,7 @@ func TestTUIAskShowsAnswer(t *testing.T) {
 	s := NewSession("", NewStore(t.TempDir()))
 	s.SetModel("model-1", "Sales")
 	h := newHarness(t, c, s)
-	h.wantScreen("omni chat", "Sales", "topic: auto", "conv new", "enter send")
+	h.wantScreen("Sales ─", "default · topic: auto", "conv new", "enter send", "❯ ")
 
 	h.typeLine("how many orders")
 	if len(f.submits) != 1 || f.submits[0].Prompt != "how many orders" {
@@ -95,7 +96,7 @@ func TestTUIAskShowsAnswer(t *testing.T) {
 	if h.m.busy() || h.m.input.Value() != "" {
 		t.Errorf("after the answer: busy %v, input %q", h.m.busy(), h.m.input.Value())
 	}
-	h.wantScreen("> how many orders", "There were 42 orders.", "Mon", "conv conv-1", "topic: Orders")
+	h.wantScreen("how many orders", "There were 42 orders.", "Mon", "conv conv-1", "topic: Orders", "answered in 0s")
 	if len(s.Transcript) != 2 || s.Conv != "conv-1" {
 		t.Errorf("transcript = %+v, conv %q", s.Transcript, s.Conv)
 	}
@@ -144,7 +145,7 @@ func TestTUIProgressAndCancel(t *testing.T) {
 	if h.m.busy() {
 		t.Error("still busy after the job was cancelled")
 	}
-	h.wantScreen("cancelled")
+	h.wantScreen("cancelled", "cancelled after 0s")
 	if len(s.Transcript) != 0 {
 		t.Errorf("the cancelled prompt stayed in the transcript: %+v", s.Transcript)
 	}
@@ -157,7 +158,7 @@ func TestTUIFailedJobAndSubmitError(t *testing.T) {
 	s.SetModel("model-1", "")
 	h := newHarness(t, c, s)
 	h.typeLine("q")
-	h.wantScreen("failed: boom", "the warehouse said no")
+	h.wantScreen("failed: boom", "the warehouse said no", "failed after 0s")
 
 	f.submitErr = 409
 	h.typeLine("again")
@@ -223,7 +224,7 @@ func TestTUIResume(t *testing.T) {
 	if h.m.picker != nil || s.Conv != "conv-1" || s.Model != "model-9" {
 		t.Fatalf("after resume: picker %v conv %q model %q", h.m.picker != nil, s.Conv, s.Model)
 	}
-	h.wantScreen("> how many orders", "There were 42 orders.", "resumed conv-1", "conv conv-1")
+	h.wantScreen("how many orders", "There were 42 orders.", "resumed conv-1", "conv conv-1")
 
 	h.typeLine("/new")
 	if s.Conv != "" || strings.Contains(h.screen(), "There were 42 orders.") {
@@ -307,39 +308,122 @@ func TestTUIInputEditing(t *testing.T) {
 
 func TestTUILayoutFitsWindow(t *testing.T) {
 	_, c := newFake(t)
-	s := NewSession("", nil)
-	s.Scope = Scope{Model: "model-1", ModelName: "A model with a rather long name", Topic: "Orders and fulfilment", Branch: "feature-branch"}
+	s := NewSession("Omni Internal", nil)
+	s.Scope = Scope{Model: "model-1", ModelName: "Omni Snowflake", Topic: "Orders and fulfilment", Branch: "feature-branch"}
 	h := newHarness(t, c, s)
 	for i := 0; i < 40; i++ {
 		h.m.add(Block{Kind: BlockNote, Text: "line " + strings.Repeat("x", 100)})
 	}
-	for _, size := range [][2]int{{120, 40}, {80, 24}, {50, 12}, {30, 8}} {
+	for _, size := range [][2]int{{120, 40}, {80, 24}, {50, 12}, {30, 8}, {12, 6}} {
 		h.send(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		lines := strings.Split(h.screen(), "\n")
-		wantRows := size[1]
-		if size[0] < 40 {
-			wantRows-- // no hint line on a narrow window
-		}
-		if len(lines) != wantRows {
-			t.Errorf("%dx%d: screen is %d rows, want %d", size[0], size[1], len(lines), wantRows)
+		if len(lines) != size[1] {
+			t.Errorf("%dx%d: screen is %d rows", size[0], size[1], len(lines))
 		}
 		for i, l := range lines {
-			if w := lipglossWidth(l); w > size[0] {
+			if w := lipgloss.Width(l); w > size[0] {
 				t.Errorf("%dx%d: row %d is %d columns wide: %q", size[0], size[1], i, w, l)
 			}
 		}
 	}
-	if !strings.Contains(h.screen(), "omni chat") {
-		t.Errorf("header lost on a narrow window:\n%s", h.screen())
+
+	// The input sits between two rules, the upper one naming the model, with
+	// the scope and then the hints beneath.
+	h.send(tea.WindowSizeMsg{Width: 90, Height: 24})
+	lines := strings.Split(ansi.Strip(h.screen()), "\n")
+	band := lines[len(lines)-5:]
+	if !strings.HasPrefix(band[0], "──") || !strings.HasSuffix(band[0], " Omni Snowflake ─") || lipgloss.Width(band[0]) != 90 {
+		t.Errorf("rule above the input = %q", band[0])
+	}
+	if !strings.HasPrefix(band[1], "❯ ") {
+		t.Errorf("input row = %q", band[1])
+	}
+	if band[2] != strings.Repeat("─", 90) {
+		t.Errorf("rule below the input = %q", band[2])
+	}
+	if band[3] != "  Omni Internal · topic: Orders and fulfilment · branch: feature-branch · conv new" {
+		t.Errorf("scope line = %q", band[3])
+	}
+	if !strings.HasPrefix(band[4], "  enter send") {
+		t.Errorf("hints line = %q", band[4])
+	}
+
+	// A narrow window drops scope fields from the right; a small one, the hints.
+	h.send(tea.WindowSizeMsg{Width: 50, Height: 11})
+	lines = strings.Split(ansi.Strip(h.screen()), "\n")
+	if last := lines[len(lines)-1]; last != "  Omni Internal · topic: Orders and fulfilment" {
+		t.Errorf("last row of a 50x11 window = %q, want the shortened scope line and no hints", last)
 	}
 }
 
-func lipglossWidth(s string) int { return lipgloss.Width(s) }
+func TestElapsed(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		5 * time.Second:    "5s",
+		59 * time.Second:   "59s",
+		60 * time.Second:   "1m 0s",
+		223 * time.Second:  "3m 43s",
+		3725 * time.Second: "1h 2m",
+	} {
+		if got := elapsed(d); got != want {
+			t.Errorf("elapsed(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
 
-// typed is the key press a terminal reports for typed characters.
-func typed(s string) tea.KeyPressMsg {
-	r := []rune(s)
-	return tea.KeyPressMsg{Code: r[0], Text: s}
+func TestTUIResolvesModelName(t *testing.T) {
+	_, c := newFake(t)
+	store := NewStore(t.TempDir())
+	s := NewSession("", store)
+	s.SetModel("model-1", "") // as -m does: an ID, no name
+	h := newHarness(t, c, s)
+	h.wantScreen(" model-1 ─")
+	h.run(h.m.Init())
+	h.wantScreen(" Sales ─")
+	if got := store.Load("default").ModelName; got != "Sales" {
+		t.Errorf("remembered model name = %q, want Sales", got)
+	}
+
+	// An ID the list doesn't have keeps showing, shortened.
+	s2 := NewSession("", nil)
+	s2.SetModel("0123456789abcdef", "")
+	h2 := newHarness(t, c, s2)
+	h2.run(h2.m.Init())
+	h2.wantScreen(" 01234567 ─")
+}
+
+func TestTUIRidesOutFailedPolls(t *testing.T) {
+	f, c := newFake(t)
+	f.polls, f.statusErrs, f.statusErrCode = 1, 3, 503
+	s := NewSession("", nil)
+	s.SetModel("model-1", "")
+	h := newHarness(t, c, s)
+
+	// Stop at the first failed poll to see what the status line says.
+	h.send(typed("q"))
+	_, cmd := h.m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, cmd = h.m.Update(cmd()) // submitted
+	_, retry := h.m.Update(cmd())
+	h.wantScreen(retrying, "esc to cancel")
+	h.run(retry)
+	h.wantScreen("There were 42 orders.", "answered in")
+	if strings.Contains(h.screen(), "status unavailable") {
+		t.Errorf("a poll failure that recovered was reported:\n%s", h.screen())
+	}
+
+	// A server that stays down, and a job the API refuses outright.
+	for code, wantPolls := range map[int]int{502: maxPollFailures + 1, 404: 1} {
+		f.mu.Lock()
+		f.statusErrs, f.statusErrCode = 100, code
+		f.mu.Unlock()
+		h.typeLine("again")
+		h.wantScreen("status unavailable", "failed after")
+		if h.m.busy() {
+			t.Errorf("HTTP %d: still waiting after giving up", code)
+		}
+		if polls := 100 - f.statusErrs; polls != wantPolls {
+			t.Errorf("HTTP %d: status requested %d times, want %d", code, polls, wantPolls)
+		}
+	}
 }
 
 func TestTUIWideResultTableFitsWithLinks(t *testing.T) {
@@ -365,4 +449,10 @@ func TestTUIWideResultTableFitsWithLinks(t *testing.T) {
 	if n := strings.Count(screen, "│ 8822"); n != 2 {
 		t.Errorf("tickets take %d table lines, want 2", n)
 	}
+}
+
+// typed is the key press a terminal reports for typed characters.
+func typed(s string) tea.KeyPressMsg {
+	r := []rune(s)
+	return tea.KeyPressMsg{Code: r[0], Text: s}
 }

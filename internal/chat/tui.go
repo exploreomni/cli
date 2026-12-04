@@ -14,6 +14,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	lipgloss "charm.land/lipgloss/v2"
+
+	"github.com/exploreomni/omni-cli/internal/output"
 )
 
 // maxInputLines is how tall the input box grows before it scrolls.
@@ -37,6 +39,8 @@ type (
 		err   error
 	}
 	cancelledMsg struct{ err error }
+	// modelNameMsg carries the name of the model with this ID, "" if unknown.
+	modelNameMsg struct{ id, name string }
 	modelsMsg    struct {
 		models []Model
 		arg    string
@@ -76,6 +80,10 @@ type tui struct {
 	progress        string
 	started         time.Time
 	cancelRequested bool
+	// pollFailures counts the status requests that have failed in a row.
+	pollFailures int
+	// outcome says how the last question ended and how long it took.
+	outcome string
 	// loading names a request other than a question that is in flight.
 	loading string
 	// pendingPrompt is a question waiting for a model to be picked.
@@ -122,7 +130,7 @@ func newTUI(ctx context.Context, s *Session, c *Client) *tui {
 	in.CharLimit = 0
 	in.SetPromptFunc(2, func(info textarea.PromptInfo) string {
 		if info.LineNumber == 0 {
-			return "> "
+			return promptGlyph + " "
 		}
 		return "  "
 	})
@@ -150,11 +158,12 @@ func (m *tui) styleInput() {
 	styles := textarea.DefaultStyles(m.dark)
 	styles.Focused.CursorLine = lipgloss.NewStyle()
 	styles.Focused.Base = lipgloss.NewStyle()
+	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(output.BrandColor))
 	m.input.SetStyles(styles)
 }
 
 func (m *tui) Init() tea.Cmd {
-	cmds := []tea.Cmd{textarea.Blink, m.spin.Tick, tea.RequestBackgroundColor}
+	cmds := []tea.Cmd{textarea.Blink, m.spin.Tick, tea.RequestBackgroundColor, m.fetchModelName()}
 	switch {
 	case m.resumeID != "":
 		m.loading = "resuming conversation"
@@ -205,6 +214,23 @@ func (m *tui) fetchModels(arg string) tea.Cmd {
 	}
 }
 
+// fetchModelName looks up the name of the session's model when only its ID is
+// known, as after -m or a resume. It does nothing when the name is known.
+func (m *tui) fetchModelName() tea.Cmd {
+	id := m.session.Model
+	if id == "" || m.session.ModelName != "" {
+		return nil
+	}
+	return func() tea.Msg {
+		models, err := m.client.Models(m.ctx)
+		if err != nil {
+			return modelNameMsg{id: id} // the ID is shown in its place
+		}
+		model, _ := MatchModel(models, id)
+		return modelNameMsg{id: id, name: model.Name}
+	}
+}
+
 func (m *tui) fetchConversations(arg string) tea.Cmd {
 	return func() tea.Msg {
 		convs, err := m.client.Conversations(m.ctx, conversationPageSize)
@@ -241,7 +267,7 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case submittedMsg:
 		if msg.err != nil {
-			m.endAsk()
+			m.endAsk("")
 			m.fail(msg.err)
 			return m, nil
 		}
@@ -256,26 +282,37 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.jobID != m.jobID {
 			return m, nil
 		}
+		jobID := m.jobID
+		poll := tea.Tick(pollInterval, func(time.Time) tea.Msg { return pollMsg{jobID: jobID} })
 		if msg.err != nil {
-			m.endAsk()
+			if transient(m.ctx, msg.err) && m.pollFailures < maxPollFailures {
+				// The job is still running; one bad poll is no reason to drop it.
+				m.pollFailures++
+				return m, poll
+			}
+			m.endAsk("failed after")
 			m.fail(msg.err)
 			return m, nil
 		}
+		m.pollFailures = 0
 		if !msg.st.Terminal() {
 			if !m.cancelRequested {
 				m.progress = msg.st.ProgressMessage()
 			}
-			jobID := m.jobID
-			return m, tea.Tick(pollInterval, func(time.Time) tea.Msg { return pollMsg{jobID: jobID} })
+			return m, poll
 		}
 		if msg.st.State == StateComplete {
 			m.progress = "reading the answer"
 			return m, m.fetchResult(m.jobID)
 		}
-		if msg.st.State == StateCancelled && m.cancelRequested {
-			m.session.Abandon()
+		if msg.st.State == StateCancelled {
+			if m.cancelRequested {
+				m.session.Abandon()
+			}
+			m.endAsk("cancelled after")
+		} else {
+			m.endAsk("failed after")
 		}
-		m.endAsk()
 		m.add(m.session.Finished(msg.st)...)
 		return m, nil
 	case pollMsg:
@@ -287,11 +324,12 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.jobID != m.jobID {
 			return m, nil
 		}
-		m.endAsk()
 		if msg.err != nil {
+			m.endAsk("failed after")
 			m.fail(msg.err)
 			return m, nil
 		}
+		m.endAsk("answered in")
 		m.add(m.session.Completed(msg.res)...)
 		return m, nil
 	case cancelledMsg:
@@ -352,6 +390,12 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.blocks = nil
 		m.add(m.session.Resume(msg.r)...)
+		return m, m.fetchModelName()
+	case modelNameMsg:
+		if msg.name != "" && msg.id == m.session.Model && m.session.ModelName == "" {
+			m.session.ModelName = msg.name
+			m.session.save()
+		}
 		return m, nil
 	}
 
@@ -476,6 +520,7 @@ func (m *tui) ask(prompt string) tea.Cmd {
 		m.add(Block{Kind: BlockNote, Text: n})
 	}
 	m.asking, m.jobID, m.cancelRequested = true, "", false
+	m.pollFailures, m.outcome = 0, ""
 	m.progress, m.started = "sending", time.Now()
 	m.view.GotoBottom()
 	return m.submit(req)
@@ -494,8 +539,14 @@ func (m *tui) requestCancel() tea.Cmd {
 	return m.cancelJob(m.jobID)
 }
 
-func (m *tui) endAsk() {
+// endAsk marks the question in flight as over. how words the outcome shown
+// with the time it took ("answered in"), or is "" to show none.
+func (m *tui) endAsk(how string) {
 	m.asking, m.jobID, m.cancelRequested, m.progress = false, "", false, ""
+	m.outcome = ""
+	if how != "" {
+		m.outcome = how + " " + elapsed(time.Since(m.started))
+	}
 }
 
 func (m *tui) chooseModel(model Model) tea.Cmd {
@@ -572,9 +623,10 @@ func (m *tui) layout() {
 		return
 	}
 	m.input.SetWidth(m.width)
-	// Header, status line, rule and hints take a row each.
+	// Below the transcript: the status line, a rule either side of the input,
+	// and the footer.
 	m.view.SetWidth(m.width)
-	m.view.SetHeight(max(m.height-m.input.Height()-4, 1))
+	m.view.SetHeight(max(m.height-m.input.Height()-3-m.footerRows(), 1))
 	if m.picker != nil {
 		m.picker.resize(m.width, m.height)
 	}

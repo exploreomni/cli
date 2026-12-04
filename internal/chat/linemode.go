@@ -16,6 +16,9 @@ import (
 // pollInterval is how often a running job's status is fetched.
 var pollInterval = 2 * time.Second
 
+// retrying is shown while status requests for a running job are failing.
+const retrying = "connection problem, retrying"
+
 // cancelTimeout bounds the request that cancels a job on the way out.
 const cancelTimeout = 10 * time.Second
 
@@ -179,18 +182,27 @@ func (l *Lines) ask(ctx context.Context, prompt string) {
 
 // wait polls a job until it finishes, writing each new progress message.
 func (l *Lines) wait(ctx context.Context, jobID string) (*JobStatus, error) {
-	last := ""
+	last, failures := "", 0
 	for {
 		st, err := l.Client.Status(ctx, jobID)
-		if err != nil {
+		switch {
+		case err == nil:
+			failures = 0
+			if st.Terminal() {
+				return st, nil
+			}
+			if msg := st.ProgressMessage(); msg != last {
+				fmt.Fprintln(l.Err, output.SingleLine(msg))
+				last = msg
+			}
+		case transient(ctx, err) && failures < maxPollFailures:
+			// The job is still running; one bad poll is no reason to drop it.
+			if failures++; last != retrying {
+				fmt.Fprintln(l.Err, retrying)
+				last = retrying
+			}
+		default:
 			return nil, err
-		}
-		if st.Terminal() {
-			return st, nil
-		}
-		if msg := st.ProgressMessage(); msg != last {
-			fmt.Fprintln(l.Err, output.SingleLine(msg))
-			last = msg
 		}
 		select {
 		case <-ctx.Done():

@@ -71,9 +71,11 @@ A successful `config init` or `config login` at a terminal ends with a welcome b
 
 ## Chat
 
-`omni chat` (`cmd/omni/chat_command.go`, `internal/chat`) is a hand-written, interactive command over the AI job endpoints: submit a prompt (`POST /api/v1/ai/jobs`), poll the job's status every 2s, then fetch its result. It is not JSON-in, JSON-out: `--format` and `--compact` have no effect on it.
+`omni chat` (`cmd/omni/chat_command.go`, `internal/chat`) is a hand-written, interactive command over the AI job endpoints: submit a prompt (`POST /api/v1/ai/jobs`), poll the job's status every 2s, then fetch its result. A status request that fails with a network error or a 5xx is retried on the next poll, up to five in a row, since the job is still running; a 4xx ends the wait. It is not JSON-in, JSON-out: `--format` and `--compact` have no effect on it.
 
 `Session` (`session.go`) holds the conversation and runs the slash commands; `Client` (`client.go`) is the typed API client and re-resolves the token once after a 401, so a session that outlives its OAuth access token keeps working. Two front ends sit on top of them. With stdin and stdout both terminals, `RunTUI` (`tui*.go`) is a full-screen Bubble Tea v2 program. Otherwise `Lines` (`linemode.go`) reads one message per line, writes answers to stdout and progress and errors to stderr, and returns `ErrAskFailed` (exit 1) if any question went unanswered.
+
+`TestChatEndpointsExistInSpec` (`cmd/omni/chat_command_test.go`) pins the hand-written paths to the embedded spec.
 
 The remembered model, topic and branch live per profile in `chat.json` in the config directory, and input history in `chat_history` beside it. Every string from the API is sanitized before it is drawn, in both front ends. Answers are rendered by the in-repo markdown renderer (`markdown.go`); result rows use `output.RowsTable`.
 

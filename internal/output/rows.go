@@ -173,6 +173,10 @@ func isURL(s string) bool {
 // Dim styles secondary text: notes, hints and links under a result.
 func Dim(s string) string { return styleDim.Render(s) }
 
+// BrandColor is the accent color as a hex string, for styles built outside
+// this package.
+const BrandColor = string(omniPink)
+
 // Accent styles a heading or marker in the brand color.
 func Accent(s string) string { return styleBar.Render(s) }
 

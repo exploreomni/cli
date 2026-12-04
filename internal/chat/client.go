@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,6 +52,23 @@ type APIError struct {
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("%s (HTTP %d)", e.Detail, e.Status)
+}
+
+// maxPollFailures is how many status requests in a row can fail before a
+// running job is given up on.
+const maxPollFailures = 5
+
+// transient reports whether a failed request is worth repeating: the network
+// dropped or the server had a problem, as opposed to the API refusing it.
+func transient(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status >= 500
+	}
+	return true
 }
 
 // Attachment is an image or PDF sent with a prompt.

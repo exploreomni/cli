@@ -27,6 +27,9 @@ type fakeAPI struct {
 	final     string
 	submitErr int
 	unauth    int // answer this many requests with 401 first
+	// statusErrs status requests are answered with statusErrCode first.
+	statusErrs    int
+	statusErrCode int
 
 	submits   []SubmitRequest
 	statusHit int
@@ -60,6 +63,12 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		reply(map[string]any{"jobId": "job-1", "conversationId": "conv-1"})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/job-1":
+		if f.statusErrs > 0 {
+			f.statusErrs--
+			w.WriteHeader(f.statusErrCode)
+			reply(map[string]any{"detail": "status unavailable", "status": f.statusErrCode})
+			return
+		}
 		f.statusHit++
 		if f.statusHit <= f.polls {
 			reply(map[string]any{"state": "EXECUTING", "progress": map[string]any{"message": "Running query"}})
@@ -635,4 +644,44 @@ func (b *safeBuffer) Write(p []byte) (int, error) {
 		b.onWrite()
 	}
 	return b.Buffer.Write(p)
+}
+
+func TestLinesRidesOutFailedPolls(t *testing.T) {
+	f, c := newFake(t)
+	f.polls, f.statusErrs, f.statusErrCode = 1, 3, http.StatusServiceUnavailable
+	s := NewSession("", nil)
+	s.SetModel("model-1", "")
+	out, errOut, err := runLines(t, c, s, "q\n")
+	if err != nil || !strings.Contains(out, "There were **42** orders.") {
+		t.Fatalf("three failed polls lost the answer: err %v\nstdout: %s\nstderr: %s", err, out, errOut)
+	}
+	if n := strings.Count(errOut, retrying); n != 1 {
+		t.Errorf("retry note written %d times, want once:\n%s", n, errOut)
+	}
+}
+
+func TestLinesGivesUpOnPolls(t *testing.T) {
+	tests := []struct {
+		name       string
+		errs, code int
+		wantPolls  int
+	}{
+		{"server keeps failing", 100, http.StatusBadGateway, maxPollFailures + 1},
+		{"job refused", 100, http.StatusNotFound, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, c := newFake(t)
+			f.statusErrs, f.statusErrCode = tt.errs, tt.code
+			s := NewSession("", nil)
+			s.SetModel("model-1", "")
+			_, errOut, err := runLines(t, c, s, "q\n")
+			if !errors.Is(err, ErrAskFailed) || !strings.Contains(errOut, "status unavailable") {
+				t.Errorf("err = %v, stderr = %q", err, errOut)
+			}
+			if polls := tt.errs - f.statusErrs; polls != tt.wantPolls {
+				t.Errorf("status requested %d times, want %d", polls, tt.wantPolls)
+			}
+		})
+	}
 }

@@ -96,3 +96,32 @@ func TestChatCmd_FailedJobExitsNonZero(t *testing.T) {
 		t.Errorf("failure written to stdout: %q", out)
 	}
 }
+
+// TestChatEndpointsExistInSpec pins the paths internal/chat calls to the
+// embedded spec: they are written by hand there, so a spec sync that renames
+// or drops one has to fail here.
+func TestChatEndpointsExistInSpec(t *testing.T) {
+	data, err := specFS.ReadFile("openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []struct{ method, path string }{
+		{"post", "/api/v1/ai/jobs"},
+		{"get", "/api/v1/ai/jobs/{jobId}"},
+		{"get", "/api/v1/ai/jobs/{jobId}/result"},
+		{"post", "/api/v1/ai/jobs/{jobId}/cancel"},
+		{"get", "/api/v1/ai/conversations"},
+		{"get", "/api/v1/ai/conversations/{conversationId}"},
+		{"get", "/api/v1/models"},
+	} {
+		if _, ok := spec.Paths[op.path][op.method]; !ok {
+			t.Errorf("%s %s is not in the spec", strings.ToUpper(op.method), op.path)
+		}
+	}
+}

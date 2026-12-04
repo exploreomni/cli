@@ -24,6 +24,9 @@ const (
 	BlockOutput
 )
 
+// promptGlyph marks the user's input and their messages in the transcript.
+const promptGlyph = "❯"
+
 // maxTableRows is how many result rows an answer shows under its text.
 const maxTableRows = 12
 
@@ -40,7 +43,7 @@ type Block struct {
 func (b Block) Render(width int) string {
 	switch b.Kind {
 	case BlockUser:
-		return wrap(styleBold.Render(output.Sanitize(b.Text)), width, output.Accent("> "), "  ")
+		return wrap(styleBold.Render(output.Sanitize(b.Text)), width, output.Accent(promptGlyph+" "), "  ")
 	case BlockAnswer:
 		parts := []string{RenderMarkdown(b.Text, width)}
 		if t := csvTable(b.CSV, width); t != "" {
