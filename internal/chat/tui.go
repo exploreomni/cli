@@ -234,13 +234,6 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.pickerKey(msg)
 		}
 		return m, m.key(msg)
-	case tea.MouseMsg:
-		if m.picker != nil {
-			return m, nil
-		}
-		var cmd tea.Cmd
-		m.view, cmd = m.view.Update(msg)
-		return m, cmd
 	case spinner.TickMsg:
 		var cmd tea.Cmd
 		m.spin, cmd = m.spin.Update(msg)

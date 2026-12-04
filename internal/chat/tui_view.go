@@ -14,12 +14,11 @@ import (
 
 const hints = "enter send · alt+enter newline · pgup/pgdn scroll · /help · ctrl+d quit"
 
-// View draws the chat on the alternate screen, with the mouse wheel
-// scrolling the transcript.
+// View draws the chat on the alternate screen. The mouse is left to the
+// terminal, so text is selected and copied the usual way.
 func (m *tui) View() tea.View {
 	v := tea.NewView(m.screen())
 	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
