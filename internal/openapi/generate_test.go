@@ -382,6 +382,35 @@ func TestBuildCommand_QueryFlags(t *testing.T) {
 	}
 }
 
+// An explicitly empty optional flag is sent as `?name=`, not dropped: the
+// server may treat an empty value differently from an absent param (e.g.
+// --sections "" asks for no sections, while no --sections asks for all). An
+// untyped flag still sends nothing.
+func TestBuildCommand_QueryFlagExplicitEmptyIsSent(t *testing.T) {
+	var captured APIRequest
+	exec := func(req APIRequest) error { captured = req; return nil }
+
+	op := &operationInfo{
+		Tag:         "test",
+		OperationID: "testListItems",
+		Method:      "GET",
+		Path:        "/api/v1/items",
+		QueryParams: []paramInfo{
+			{Name: "sections", In: "query"},
+			{Name: "cursor", In: "query"},
+		},
+	}
+
+	cmd := buildCommand(op, exec)
+	cmd.SetArgs([]string{"--sections", ""})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if captured.Path != "/api/v1/items?sections=" {
+		t.Errorf("path = %q, want /api/v1/items?sections=", captured.Path)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Required query params + the generic --query escape hatch
 // ---------------------------------------------------------------------------
@@ -1529,7 +1558,7 @@ func TestGenerateCommands_QueryParamCollidingWithShorthand(t *testing.T) {
 	}
 
 	// The shorthand keeps --color; the query param moves to --param-color.
-	if f := cmd.Flags().Lookup("color"); f == nil || f.Usage != "hex color (e.g. #0366d6)"+bodyExclusiveSuffix {
+	if f := cmd.Flags().Lookup("color"); f == nil || f.Usage != "hex color (e.g. #0366d6)"+bodyMergeSuffix {
 		t.Fatalf("--color should still be the body shorthand, got %#v", f)
 	}
 	param := cmd.Flags().Lookup("param-color")
