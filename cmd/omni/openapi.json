@@ -44408,6 +44408,339 @@
           "prompt"
         ]
       },
+      "ModelsOssieExportResponse": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "yaml",
+              "json"
+            ]
+          },
+          "ossie_model": {
+            "type": "string",
+            "description": "The Ossie model, as text in `format`."
+          },
+          "report": {
+            "$ref": "#/components/schemas/OssieReport"
+          },
+          "spec_version": {
+            "type": "string",
+            "enum": [
+              "0.3.0.dev0"
+            ],
+            "description": "The Apache Ossie spec version the Ossie model follows."
+          }
+        },
+        "required": [
+          "format",
+          "ossie_model",
+          "report",
+          "spec_version"
+        ]
+      },
+      "OssieReport": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OssieReportItem"
+            },
+            "description": "One entry for each object that was left out, is not stated in portable form, or carries a note."
+          },
+          "security": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OssieSecurityItem"
+            },
+            "description": "Every access rule in the exported scope: access grants and filters, masking, and filters a topic always applies. Ossie cannot state these, so a reader of the Ossie model is not bound by them. Always present; empty when the model has none."
+          },
+          "summary": {
+            "$ref": "#/components/schemas/OssieReportSummary"
+          }
+        },
+        "required": [
+          "items",
+          "security",
+          "summary"
+        ]
+      },
+      "OssieReportItem": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable code for the reason, such as `not_exported.many_to_many` or `note.join_type`."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The reason in one line."
+          },
+          "object": {
+            "type": "string",
+            "description": "The kind and name of the object, such as `field orders.status`."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "portable",
+              "dialect_only",
+              "omni_only",
+              "not_exported"
+            ],
+            "description": "How the object is stated in the Ossie model. A `note.*` item carries the outcome of the object it is about."
+          }
+        },
+        "required": [
+          "code",
+          "detail",
+          "object",
+          "outcome"
+        ]
+      },
+      "OssieSecurityItem": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable code for the kind of rule, such as `security.access_filter`."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The rule in one line."
+          },
+          "object": {
+            "type": "string",
+            "description": "The object the rule is on, such as `topic orders`."
+          }
+        },
+        "required": [
+          "code",
+          "detail",
+          "object"
+        ]
+      },
+      "OssieReportSummary": {
+        "type": "object",
+        "properties": {
+          "datasets": {
+            "type": "integer",
+            "description": "Datasets in the Ossie model."
+          },
+          "dialect_only": {
+            "type": "integer",
+            "description": "Fields and metrics in the Ossie model whose expression is given only in the warehouse's dialect."
+          },
+          "fields": {
+            "type": "integer",
+            "description": "Fields in the Ossie model."
+          },
+          "metrics": {
+            "type": "integer",
+            "description": "Metrics in the Ossie model."
+          },
+          "not_exported": {
+            "type": "integer",
+            "description": "Objects of any kind that were left out of the Ossie model."
+          },
+          "omni_only": {
+            "type": "integer",
+            "description": "Fields and metrics in the Ossie model whose expression is given only as Omni SQL, under the `OMNI` dialect."
+          },
+          "portable": {
+            "type": "integer",
+            "description": "Fields and metrics in the Ossie model whose expression is portable SQL."
+          },
+          "relationships": {
+            "type": "integer",
+            "description": "Relationships in the Ossie model."
+          }
+        },
+        "required": [
+          "datasets",
+          "dialect_only",
+          "fields",
+          "metrics",
+          "not_exported",
+          "omni_only",
+          "portable",
+          "relationships"
+        ]
+      },
+      "ModelsOssieImportResponse": {
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OssieImportFile"
+            },
+            "description": "The model files the import writes, or would write."
+          },
+          "refused": {
+            "type": "boolean",
+            "description": "True when the model already differs and `onConflict` is `fail`: nothing is, or would be, written. The report lists each conflict with the code `import.conflict` or `import.view_conflict`."
+          },
+          "report": {
+            "$ref": "#/components/schemas/OssieImportReport"
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "True when the files were saved to the branch. False for a dry run, for a refused import, and for an import that changes nothing."
+          },
+          "validation_issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OssieImportValidationIssue"
+            },
+            "description": "What model validation says of the model as the import leaves it, or would. It includes issues the model already had."
+          }
+        },
+        "required": [
+          "dry_run",
+          "files",
+          "refused",
+          "report",
+          "saved",
+          "validation_issues"
+        ]
+      },
+      "OssieImportFile": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update"
+            ],
+            "description": "`create` for a file the model does not have, `update` for one it has. A file the import would not change is not listed."
+          },
+          "file_name": {
+            "type": "string",
+            "description": "The model file, such as `public/users.view`."
+          },
+          "yaml": {
+            "type": "string",
+            "description": "The file's whole content after the import."
+          }
+        },
+        "required": [
+          "action",
+          "file_name",
+          "yaml"
+        ]
+      },
+      "OssieImportReport": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OssieImportItem"
+            },
+            "description": "Everything the import did not take from the Ossie model as it stands."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "OssieImportItem": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable code for the reason, such as `import.no_usable_expression`."
+          },
+          "detail": {
+            "type": "string"
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "False when the object is not in what the import writes. True when it is, in another form than the Ossie model has it."
+          },
+          "object": {
+            "type": "string",
+            "description": "The kind and name of the object in the Ossie model, such as `field orders.status`."
+          }
+        },
+        "required": [
+          "code",
+          "detail",
+          "imported",
+          "object"
+        ]
+      },
+      "OssieImportValidationIssue": {
+        "type": "object",
+        "properties": {
+          "is_warning": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "yaml_path": {
+            "type": "string",
+            "description": "Where in the model the issue is."
+          }
+        },
+        "required": [
+          "is_warning",
+          "message",
+          "yaml_path"
+        ]
+      },
+      "ModelsOssieImportBody": {
+        "type": "object",
+        "properties": {
+          "baseView": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The base view of the topic the import writes when the Ossie model carries none. Defaults to the one dataset that is the one side of no relationship. The one side of a relationship is its `to`, or its `from` when its `cardinality` is `OneToMany`."
+          },
+          "branchId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The branch to import into. Required unless `dryRun` is true or the model is itself a branch: an import is never saved to a shared model directly."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Convert and validate, write nothing, and return the files that would be written."
+          },
+          "onConflict": {
+            "type": "string",
+            "enum": [
+              "fail",
+              "replace",
+              "skip"
+            ],
+            "default": "fail",
+            "description": "What to do where the model already has an object and says something else of it. `fail` writes nothing, `replace` writes what the Ossie model says, `skip` keeps what the model says and writes the rest."
+          },
+          "ossieModel": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Apache Ossie model, as YAML or JSON text."
+          },
+          "topicName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name of the topic the import writes when the Ossie model carries none. Defaults to the Ossie model's name."
+          }
+        },
+        "required": [
+          "ossieModel"
+        ],
+        "additionalProperties": false
+      },
       "QueryRunStreamLine": {
         "anyOf": [
           {
@@ -69243,6 +69576,203 @@
           },
           "404": {
             "description": "Model not found."
+          }
+        }
+      }
+    },
+    "/api/unstable/models/{modelId}/ossie": {
+      "get": {
+        "description": "Export a model in Apache Ossie, the vendor-neutral format for exchanging semantic models. The Ossie model is built from the fully resolved model, so it does not depend on who asks. The `report` lists everything the Ossie model does not say, with the access rules that do not travel listed separately.",
+        "operationId": "modelsOssieExport",
+        "summary": "Export model as Ossie (unstable)",
+        "tags": [
+          "Models",
+          "Unstable"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Model UUID",
+              "example": "123e4567-e89b-12d3-a456-426614174000"
+            },
+            "required": true,
+            "description": "Model UUID",
+            "name": "modelId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Export the model as it is on this branch."
+            },
+            "required": false,
+            "description": "Export the model as it is on this branch.",
+            "name": "branchId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "none"
+              ],
+              "default": "full",
+              "description": "Whether objects carry their Omni YAML under `nonportable_extensions`. `full`: they do, so Omni can read the Ossie model back without loss. `none`: they do not, for sharing outside Omni. Access rules are in neither."
+            },
+            "required": false,
+            "description": "Whether objects carry their Omni YAML under `nonportable_extensions`. `full`: they do, so Omni can read the Ossie model back without loss. `none`: they do not, for sharing outside Omni. Access rules are in neither.",
+            "name": "extensions",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "yaml",
+                "json"
+              ],
+              "default": "yaml",
+              "description": "The format of the returned `ossie_model` text."
+            },
+            "required": false,
+            "description": "The format of the returned `ossie_model` text.",
+            "name": "format",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "topics",
+                "topic",
+                "all"
+              ],
+              "default": "topics",
+              "description": "Which views to export. `topics`: every view used by a topic that is not hidden. `topic`: the views and joins of one topic, as that topic's own queries see them, and the fields it exposes; needs `topic`. `all`: every view that is not ignored, including tables that are only in the schema."
+            },
+            "required": false,
+            "description": "Which views to export. `topics`: every view used by a topic that is not hidden. `topic`: the views and joins of one topic, as that topic's own queries see them, and the fields it exposes; needs `topic`. `all`: every view that is not ignored, including tables that are only in the schema.",
+            "name": "scope",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0.3.0.dev0"
+              ],
+              "description": "The Apache Ossie spec version to write. Defaults to the latest supported version."
+            },
+            "required": false,
+            "description": "The Apache Ossie spec version to write. Defaults to the latest supported version.",
+            "name": "specVersion",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The name of the topic to export, with `scope=topic` and only then. The topic's description and AI context are the Ossie model's."
+            },
+            "required": false,
+            "description": "The name of the topic to export, with `scope=topic` and only then. The topic's description and AI context are the Ossie model's.",
+            "name": "topic",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Ossie model and its conversion report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsOssieExportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters, a model kind that cannot be exported, or a scope with no view to export."
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "The caller may not read the model."
+          },
+          "404": {
+            "description": "Model or branch not found"
+          }
+        }
+      },
+      "post": {
+        "description": "Import an Apache Ossie model into a branch of a model, or with `dryRun` say what that would write. The response has the model files, a report of everything not taken from the Ossie model as it stands, and what model validation says of the result. An import is saved to a branch only, in one save: every file or none.",
+        "operationId": "modelsOssieImport",
+        "summary": "Import an Ossie model into a branch of a model (unstable)",
+        "tags": [
+          "Models",
+          "Unstable"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Model UUID",
+              "example": "123e4567-e89b-12d3-a456-426614174000"
+            },
+            "required": true,
+            "description": "Model UUID",
+            "name": "modelId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsOssieImportBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the import wrote, or would write, and what it could not take.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsOssieImportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid body, text that is not an Ossie model, a model kind that cannot be imported into, or a write with no branch to save to."
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "The caller may not edit the model."
+          },
+          "404": {
+            "description": "Model or branch not found"
+          },
+          "409": {
+            "description": "The model already differs from the Ossie model and `onConflict` is `fail`. Nothing was written; the report lists each conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsOssieImportResponse"
+                }
+              }
+            }
           }
         }
       }
