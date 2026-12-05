@@ -14,3 +14,13 @@ func TestAgentHelp_DocumentsOAuthLogin(t *testing.T) {
 		}
 	}
 }
+
+// The agent guide points app authors at the runtime reference before they
+// write app HTML, so agents that orient from `omni agent-help` find it (#135).
+func TestAgentHelp_PointsToAppRuntime(t *testing.T) {
+	for _, want := range []string{"omni apps runtime", "--sections", "put-app-auto-draft", "patch-app-auto-draft"} {
+		if !strings.Contains(agentHelpText, want) {
+			t.Errorf("agent help doesn't mention %q", want)
+		}
+	}
+}
