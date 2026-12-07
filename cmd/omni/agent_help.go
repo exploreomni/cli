@@ -125,8 +125,8 @@ on within 2 minutes; otherwise use OMNI_API_TOKEN instead.
   omni apps runtime --sections core,drill
 
   # Then write the app on the document's main draft and publish it:
-  omni documents put-app-auto-draft <identifier> --body @app.json     # full HTML
-  omni documents patch-app-auto-draft <identifier> --body @edits.json # htmlEdits
+  omni documents put-app-auto-draft <identifier> --html @app.html
+  omni documents patch-app-auto-draft <identifier> --html-edits @edits.json
   omni documents v2-publish-draft <identifier>
 
 ### Search Omni documentation
