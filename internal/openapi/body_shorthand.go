@@ -564,7 +564,7 @@ func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cob
 			continue
 		}
 		val := flag.Value.String()
-		if val == "" {
+		if val == "" && !flag.Changed {
 			continue
 		}
 
@@ -579,13 +579,20 @@ func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cob
 				v = string(data)
 				break
 			}
-			dec := json.NewDecoder(bytes.NewReader(data))
-			dec.UseNumber()
-			if err := dec.Decode(&v); err != nil || dec.More() {
+			if !json.Valid(data) {
 				if source == "" && looksLikePath(val) {
 					return fmt.Errorf("--%s looks like a file path, not JSON: %s\nread the file instead: --%s %s",
 						fm.FlagName, val, fm.FlagName, shellQuote("@"+val))
 				}
+				where := "--" + fm.FlagName
+				if source != "" {
+					where = source
+				}
+				return fmt.Errorf("--%s expects JSON; %s is not valid JSON: %s", fm.FlagName, where, jsonProblem(data))
+			}
+			dec := json.NewDecoder(bytes.NewReader(data))
+			dec.UseNumber()
+			if err := dec.Decode(&v); err != nil {
 				where := "--" + fm.FlagName
 				if source != "" {
 					where = source

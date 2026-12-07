@@ -1014,9 +1014,36 @@ func TestShorthand_PutAppSettingsInlineAndFile(t *testing.T) {
 }
 
 func TestShorthand_PutAppSettingsInvalidJSON(t *testing.T) {
-	_, err := runShorthand(t, "documentsPutAppAutoDraft", "doc-1", "--html", "<p/>", "--settings", "{nope")
-	if err == nil || !strings.Contains(err.Error(), "--settings expects JSON") {
-		t.Fatalf("err = %v, want a --settings JSON error", err)
+	trailingFile := writeTemp(t, "trailing.json", `{"allowDownloads":true}]`)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"syntax error", []string{"--html", "<p/>", "--settings", "{nope"}},
+		{"explicit empty", []string{"--html", "<p/>", "--settings", ""}},
+		{"explicit empty with body", []string{"--body", `{"html":"<p/>","settings":{"allowDownloads":true}}`, "--settings", ""}},
+		{"trailing bracket inline", []string{"--html", "<p/>", "--settings", `{"allowDownloads":true}]`}},
+		{"trailing bracket file", []string{"--html", "<p/>", "--settings", "@" + trailingFile}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runShorthand(t, "documentsPutAppAutoDraft", append([]string{"doc-1"}, tc.args...)...)
+			if err == nil || !strings.Contains(err.Error(), "--settings expects JSON") {
+				t.Fatalf("err = %v, want a --settings JSON error", err)
+			}
+		})
+	}
+}
+
+// An explicitly empty string flag overrides the same field in --body rather
+// than being silently dropped.
+func TestShorthand_BodyMergePreservesExplicitEmptyString(t *testing.T) {
+	req, err := runShorthand(t, "documentsV2PatchDraft", "doc-1",
+		"--body", `{"name":"keep","description":"old"}`, "--description", "")
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if want := `{"description":"","name":"keep"}`; string(req.Body) != want {
+		t.Errorf("body = %s, want %s", req.Body, want)
 	}
 }
 
