@@ -27,7 +27,7 @@ var Help = fmt.Sprintf(`/help                 this list
 /open                 print the conversation's link in Omni
 /model [n|id|name]    pick an explorable model, or switch to one
 /topic [name]         scope questions to a topic, or show it ('/topic -' clears)
-/branch [id]          run against a model branch, or show it ('/branch -' clears)
+/branch [name]        run against a model branch, or show it ('/branch -' clears)
 /export [path]        write the conversation as markdown
 /status               show model, topic, branch, conversation, last job
 /cancel               cancel the running job
@@ -54,6 +54,12 @@ const (
 	ActHistory
 	// ActNew clears what is shown: a new conversation has started.
 	ActNew
+	// ActBranch asks against the branch Arg names, once it is found among the
+	// model's branches.
+	ActBranch
+	// ActTopic scopes questions to the topic Arg names, once it is found among
+	// the model's topics.
+	ActTopic
 )
 
 // Outcome is the result of running a slash command.
@@ -108,11 +114,13 @@ func (s *Session) save() {
 	}
 }
 
-// SetModel switches the model. A conversation is bound to its model, so
-// switching to a different one starts a new conversation.
+// SetModel switches the model. A conversation, a topic and a branch belong
+// to their model, so switching to a different one starts a new conversation
+// with no topic, on no branch.
 func (s *Session) SetModel(id, name string) Block {
 	if id != s.Model {
 		s.reset()
+		s.Topic, s.Branch = "", ""
 	}
 	s.Model, s.ModelName = id, name
 	s.save()
@@ -147,6 +155,91 @@ func MatchModel(models []Model, arg string) (Model, bool) {
 }
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// maxNamed caps the topics or branches listed when a name matches none of
+// them.
+const maxNamed = 20
+
+// named joins names for an error message, counting those past maxNamed.
+func named(names []string) string {
+	if more := len(names) - maxNamed; more > 0 {
+		return strings.Join(names[:maxNamed], ", ") + fmt.Sprintf(", and %d more", more)
+	}
+	return strings.Join(names, ", ")
+}
+
+// ResolveBranch turns what the user gave for a branch into one of the model's
+// active branches, matched by ID, by the ID of its org-wide branch, or by
+// name ignoring case.
+func ResolveBranch(ctx context.Context, c *Client, modelID, arg string) (Branch, error) {
+	branches, err := c.Branches(ctx, modelID)
+	if err != nil {
+		return Branch{}, err
+	}
+	for _, b := range branches {
+		if b.ID == arg || (b.OrgBranchID != "" && b.OrgBranchID == arg) {
+			return b, nil
+		}
+	}
+	for _, b := range branches {
+		if strings.EqualFold(b.Name, arg) {
+			return b, nil
+		}
+	}
+	if len(branches) == 0 {
+		return Branch{}, fmt.Errorf("no branch %q: this model has no active branches", arg)
+	}
+	names := make([]string, len(branches))
+	for i, b := range branches {
+		names[i] = b.Name
+	}
+	return Branch{}, fmt.Errorf("no branch %q on this model; its branches: %s", arg, named(names))
+}
+
+// SetBranch asks against a branch of the model.
+func (s *Session) SetBranch(b Branch) Block {
+	s.Branch = b.ID
+	s.save()
+	text := "branch: " + b.ID
+	if b.Name != "" {
+		text = fmt.Sprintf("branch: %s (%s)", b.Name, b.ID)
+	}
+	return Block{Kind: BlockNote, Text: text}
+}
+
+// ResolveTopic turns what the user gave for a topic into the name of one of
+// the model's topics, matched by name or label ignoring case.
+func ResolveTopic(ctx context.Context, c *Client, modelID, branchID, arg string) (string, error) {
+	topics, err := c.Topics(ctx, modelID, branchID)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range topics {
+		if t.Name == arg {
+			return t.Name, nil
+		}
+	}
+	for _, t := range topics {
+		if strings.EqualFold(t.Name, arg) || (t.Label != "" && strings.EqualFold(t.Label, arg)) {
+			return t.Name, nil
+		}
+	}
+	if len(topics) == 0 {
+		return "", fmt.Errorf("no topic %q: this model has no topics", arg)
+	}
+	names := make([]string, len(topics))
+	for i, t := range topics {
+		names[i] = t.Name
+	}
+	return "", fmt.Errorf("no topic %q in this model; its topics: %s", arg, named(names))
+}
+
+// SetTopic scopes questions to a topic.
+func (s *Session) SetTopic(name string) Block {
+	s.Topic = name
+	s.save()
+	return Block{Kind: BlockNote, Text: "topic: " + name}
+}
 
 // ResolveModel turns what the user gave for a model into one of the
 // explorable models, matched by ID or by name ignoring case.
@@ -379,15 +472,25 @@ func (s *Session) Command(line string) (Outcome, bool) {
 		}
 		return Outcome{Action: ActCancel, Arg: s.LastJob}, true
 	case "/topic":
-		if arg != "" {
-			s.Topic = clearable(arg)
+		switch {
+		case arg == "-":
+			s.Topic = ""
 			s.save()
+		case arg != "" && s.Model == "":
+			return fail("no model selected: use /model to pick one before setting a topic"), true
+		case arg != "":
+			return Outcome{Action: ActTopic, Arg: arg}, true
 		}
 		return note("topic: %s", orDefault(s.Topic, "(auto)")), true
 	case "/branch":
-		if arg != "" {
-			s.Branch = clearable(arg)
+		switch {
+		case arg == "-":
+			s.Branch = ""
 			s.save()
+		case arg != "" && s.Model == "":
+			return fail("no model selected: use /model to pick one before choosing a branch"), true
+		case arg != "":
+			return Outcome{Action: ActBranch, Arg: arg}, true
 		}
 		return note("branch: %s", orDefault(s.Branch, "(main)")), true
 	case "/status":
@@ -504,14 +607,6 @@ func (s *Session) lastCSV() string {
 		return ""
 	}
 	return s.LastResult.LastCSV()
-}
-
-// clearable reads a /topic or /branch argument, where "-" clears it.
-func clearable(arg string) string {
-	if arg == "-" {
-		return ""
-	}
-	return arg
 }
 
 func orDefault(s, fallback string) string {

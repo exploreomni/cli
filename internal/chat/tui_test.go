@@ -57,7 +57,7 @@ func (h *harness) run(cmd tea.Cmd) {
 		for _, c := range msg {
 			h.run(c)
 		}
-	case submittedMsg, statusMsg, pollMsg, resultMsg, cancelledMsg, modelsMsg, modelNameMsg, conversationsMsg, resumedMsg, list.FilterMatchesMsg:
+	case submittedMsg, statusMsg, pollMsg, resultMsg, cancelledMsg, modelsMsg, modelNameMsg, topicMsg, branchMsg, conversationsMsg, resumedMsg, list.FilterMatchesMsg:
 		h.send(msg)
 	}
 }
@@ -653,4 +653,42 @@ func TestTUIInputGrowsWithWrappedText(t *testing.T) {
 	if rows() != 24 {
 		t.Errorf("screen is %d rows after sending, want 24", rows())
 	}
+}
+
+func TestTUITopicIsChecked(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	h := newHarness(t, c, s)
+
+	h.typeLine("/topic Nope")
+	if s.Topic != "" || h.m.busy() {
+		t.Fatalf("unknown topic: topic %q, busy %v", s.Topic, h.m.busy())
+	}
+	h.wantScreen(`no topic "Nope" in this model; its topics: Orders, all_sales`)
+
+	h.typeLine("/topic orders")
+	if s.Topic != "Orders" {
+		t.Fatalf("topic = %q, want Orders", s.Topic)
+	}
+	h.wantScreen("topic: Orders")
+}
+
+func TestTUIBranchIsChecked(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	h := newHarness(t, c, s)
+
+	h.typeLine("/branch nope")
+	if s.Branch != "" || h.m.busy() {
+		t.Fatalf("unknown branch: branch %q, busy %v", s.Branch, h.m.busy())
+	}
+	h.wantScreen(`no branch "nope" on this model; its branches: fix-joins, Q4`)
+
+	h.typeLine("/branch fix-joins")
+	if s.Branch != "b-1" {
+		t.Fatalf("branch = %q, want b-1", s.Branch)
+	}
+	h.wantScreen("branch: fix-joins (b-1)")
 }

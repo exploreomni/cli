@@ -45,7 +45,16 @@ type (
 	cancelledMsg struct{ err error }
 	// modelNameMsg carries the name of the model with this ID, "" if unknown.
 	modelNameMsg struct{ id, name string }
-	modelsMsg    struct {
+	branchMsg    struct {
+		model  string
+		branch Branch
+		err    error
+	}
+	topicMsg struct {
+		model, name string
+		err         error
+	}
+	modelsMsg struct {
 		models []Model
 		arg    string
 		err    error
@@ -245,6 +254,24 @@ func (m *tui) fetchModelName() tea.Cmd {
 	}
 }
 
+// fetchBranch checks arg against the branches of the session's model.
+func (m *tui) fetchBranch(arg string) tea.Cmd {
+	model := m.session.Model
+	return func() tea.Msg {
+		b, err := ResolveBranch(m.ctx, m.client, model, arg)
+		return branchMsg{model: model, branch: b, err: err}
+	}
+}
+
+// fetchTopic checks arg against the topics of the session's model.
+func (m *tui) fetchTopic(arg string) tea.Cmd {
+	model, branch := m.session.Model, m.session.Branch
+	return func() tea.Msg {
+		name, err := ResolveTopic(m.ctx, m.client, model, branch, arg)
+		return topicMsg{model: model, name: name, err: err}
+	}
+}
+
 func (m *tui) fetchConversations(arg string) tea.Cmd {
 	return func() tea.Msg {
 		convs, err := m.client.Conversations(m.ctx, pickerPageSize)
@@ -434,6 +461,24 @@ func (m *tui) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.blocks = nil
 		m.add(m.session.Resume(msg.r)...)
 		return m, m.fetchModelName()
+	case branchMsg:
+		m.loading = ""
+		switch {
+		case msg.err != nil:
+			m.fail(msg.err)
+		case msg.model == m.session.Model:
+			m.add(m.session.SetBranch(msg.branch))
+		}
+		return m, nil
+	case topicMsg:
+		m.loading = ""
+		switch {
+		case msg.err != nil:
+			m.fail(msg.err)
+		case msg.model == m.session.Model:
+			m.add(m.session.SetTopic(msg.name))
+		}
+		return m, nil
 	case modelNameMsg:
 		if msg.name != "" && msg.id == m.session.Model && m.session.ModelName == "" {
 			m.session.ModelName = msg.name
@@ -537,6 +582,12 @@ func (m *tui) run(out Outcome) tea.Cmd {
 	case ActModel:
 		m.loading = "loading models"
 		return m.fetchModels(out.Arg)
+	case ActBranch:
+		m.loading = "checking branch"
+		return m.fetchBranch(out.Arg)
+	case ActTopic:
+		m.loading = "checking topic"
+		return m.fetchTopic(out.Arg)
 	case ActResume:
 		if _, err := strconv.Atoi(out.Arg); out.Arg == "" || err == nil {
 			m.loading = "loading conversations"

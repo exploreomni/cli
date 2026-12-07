@@ -77,7 +77,7 @@ A successful `config init` or `config login` at a terminal ends with a welcome b
 
 `TestChatEndpointsExistInSpec` (`cmd/omni/chat_command_test.go`) pins the hand-written paths to the embedded spec.
 
-The remembered model, topic and branch live per profile in `chat.json` in the config directory, and input history in `chat_history` beside it. Every string from the API is sanitized before it is drawn, in both front ends. Answers are rendered by the in-repo markdown renderer (`markdown.go`); result rows use `output.RowsTable`.
+The remembered model, topic and branch live per profile in `chat.json` in the config directory, and input history in `chat_history` beside it. `/topic` and `/branch` set only what the model has: the front ends check the name against the model's topics (`GET /api/v1/models/{modelId}/topic`) or its active branches (`GET /api/v1/models?modelId=…&include=activeBranches`) and store the topic's name or the branch's model-level ID; a change of model clears both. Every string from the API is sanitized before it is drawn, in both front ends. Answers are rendered by the in-repo markdown renderer (`markdown.go`); result rows use `output.RowsTable`.
 
 Bubble Tea is v2 (`charm.land/bubbletea/v2`) while `internal/output` uses lipgloss v1. Bubble Tea v1 must not be imported anywhere in the binary: its package `init` queries the terminal's background colour, which would write escape sequences on every `omni` command at a terminal and stall for seconds where the terminal doesn't answer.
 

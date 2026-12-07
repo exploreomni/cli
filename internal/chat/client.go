@@ -275,6 +275,55 @@ func (m Model) Label() string {
 	return output.SingleLine(m.Name)
 }
 
+// Topic is one of a model's topics.
+type Topic struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
+// Topics lists a model's topics, as they are on the branch when one is given.
+func (c *Client) Topics(ctx context.Context, modelID, branchID string) ([]Topic, error) {
+	path := "/api/v1/models/" + url.PathEscape(modelID) + "/topic"
+	if branchID != "" {
+		path += "?" + url.Values{"branch_id": {branchID}}.Encode()
+	}
+	var out struct {
+		Topics []Topic `json:"topics"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Topics, nil
+}
+
+// Branch is one of a model's active branches. OrgBranchID is the org-wide
+// branch it belongs to, when it belongs to one.
+type Branch struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	OrgBranchID string `json:"orgBranchId"`
+}
+
+// Branches lists a model's active branches.
+func (c *Client) Branches(ctx context.Context, modelID string) ([]Branch, error) {
+	var out struct {
+		Records []struct {
+			ID       string   `json:"id"`
+			Branches []Branch `json:"branches"`
+		} `json:"records"`
+	}
+	q := url.Values{"modelId": {modelID}, "include": {"activeBranches"}}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/models?"+q.Encode(), nil, &out); err != nil {
+		return nil, err
+	}
+	for _, m := range out.Records {
+		if m.ID == modelID {
+			return m.Branches, nil
+		}
+	}
+	return nil, fmt.Errorf("model %s was not returned with its branches", modelID)
+}
+
 // Submit starts an AI job for a prompt.
 func (c *Client) Submit(ctx context.Context, req SubmitRequest) (*SubmitResponse, error) {
 	var out SubmitResponse

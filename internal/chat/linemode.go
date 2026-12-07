@@ -113,6 +113,20 @@ func (l *Lines) handle(ctx context.Context, line string) bool {
 				l.model(ctx, out.Arg)
 			case ActResume:
 				l.resume(ctx, out.Arg)
+			case ActBranch:
+				b, err := ResolveBranch(ctx, l.Client, l.Session.Model, out.Arg)
+				if err != nil {
+					l.fail(err)
+				} else {
+					l.show(l.Session.SetBranch(b))
+				}
+			case ActTopic:
+				name, err := ResolveTopic(ctx, l.Client, l.Session.Model, l.Session.Branch, out.Arg)
+				if err != nil {
+					l.fail(err)
+				} else {
+					l.show(l.Session.SetTopic(name))
+				}
 			case ActHistory:
 				l.show(l.Session.History()...)
 			case ActCancel:

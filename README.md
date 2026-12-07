@@ -195,7 +195,7 @@ omni chat --resume <conversation-id>
 
 A job can run as long as it keeps reporting progress. If its status has not changed for 10 minutes, the chat stops waiting and cancels it.
 
-The model, topic and branch are remembered per profile, so later runs start where the last one left off. The profile is `--profile`, else `OMNI_CHAT_PROFILE`, else the default profile.
+The model, topic and branch are remembered per profile, so later runs start where the last one left off. A topic and a branch belong to their model: switching to a different model clears both. The profile is `--profile`, else `OMNI_CHAT_PROFILE`, else the default profile.
 
 At a terminal the chat is full-screen:
 
@@ -217,7 +217,7 @@ Commands inside the chat:
 | Command | Action |
 |---------|--------|
 | `/model [n\|id\|name]` | Pick an explorable model from a list (`/` filters it), or switch to one |
-| `/topic [name]`, `/branch [id]` | Scope questions to a topic or a model branch; `-` clears, and no argument shows the current one |
+| `/topic [name]`, `/branch [name\|id]` | Scope questions to one of the model's topics or active branches; a name the model does not have is refused with the ones it has. `-` clears, and no argument shows the current one |
 | `/new` | Start a new conversation, keeping the model, topic and branch |
 | `/resume [n\|id]` | Pick a recent conversation, or resume one by number or ID |
 | `/history` | Show the conversation again |

@@ -232,6 +232,7 @@ func TestChatEndpointsExistInSpec(t *testing.T) {
 		{"get", "/api/v1/ai/conversations"},
 		{"get", "/api/v1/ai/conversations/{conversationId}"},
 		{"get", "/api/v1/models"},
+		{"get", "/api/v1/models/{modelId}/topic"},
 	} {
 		if _, ok := spec.Paths[op.path][op.method]; !ok {
 			t.Errorf("%s %s is not in the spec", strings.ToUpper(op.method), op.path)

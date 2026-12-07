@@ -40,6 +40,8 @@ type fakeAPI struct {
 	pageSizes []string // pageSize of each conversations list request
 	// modelQueries is the query string of each models request.
 	modelQueries []string
+	// topicQueries is the query string of each topics request.
+	topicQueries []string
 	// ignoreModelFilter answers a modelId lookup with the unfiltered list.
 	ignoreModelFilter bool
 	resultHit         int
@@ -121,12 +123,21 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"role": "user", "text": "how many orders", "jobId": nil},
 			map[string]any{"role": "assistant", "text": "There were **42** orders.", "jobId": "job-1", "omniChatUrl": "https://example.omniapp.co/chat/conv-1"},
 		}})
+	case r.Method == "GET" && r.URL.Path == "/api/v1/models/model-1/topic":
+		f.topicQueries = append(f.topicQueries, r.URL.RawQuery)
+		reply(map[string]any{"success": true, "topics": []any{
+			map[string]any{"name": "Orders", "label": "Order Facts", "base_view_name": "orders"},
+			map[string]any{"name": "all_sales", "is_composite": true, "topics": []any{"Orders"}},
+		}})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/models":
 		f.modelQueries = append(f.modelQueries, r.URL.RawQuery)
 		if id := r.URL.Query().Get("modelId"); id != "" && !f.ignoreModelFilter {
 			records := []any{}
 			if id == "model-1" {
-				records = append(records, map[string]any{"id": "model-1", "name": "Sales", "deletedAt": nil})
+				records = append(records, map[string]any{"id": "model-1", "name": "Sales", "deletedAt": nil, "branches": []any{
+					map[string]any{"id": "b-1", "name": "fix-joins", "orgBranchId": "org-b-1", "modelKind": "BRANCH"},
+					map[string]any{"id": "b-2", "name": "Q4", "orgBranchId": nil, "modelKind": "BRANCH"},
+				}})
 			}
 			reply(map[string]any{"records": records, "pageInfo": map[string]any{"hasNextPage": false, "nextCursor": nil}})
 			return
@@ -586,8 +597,14 @@ func TestSessionCommands(t *testing.T) {
 	}
 
 	s.SetModel("model-1", "Sales")
-	s.Command("/topic Orders")
-	s.Command("/branch b-1")
+	if out, _ := s.Command("/topic Orders"); out.Action != ActTopic || out.Arg != "Orders" || s.Topic != "" {
+		t.Errorf("/topic Orders = %+v, topic %q", out, s.Topic)
+	}
+	s.SetTopic("Orders")
+	if out, _ := s.Command("/branch b-1"); out.Action != ActBranch || out.Arg != "b-1" || s.Branch != "" {
+		t.Errorf("/branch b-1 = %+v, branch %q", out, s.Branch)
+	}
+	s.SetBranch(Branch{ID: "b-1", Name: "fix-joins"})
 	if got := NewSession("", store).Scope; got != (Scope{Model: "model-1", ModelName: "Sales", Topic: "Orders", Branch: "b-1"}) {
 		t.Errorf("remembered scope = %+v", got)
 	}
@@ -730,7 +747,7 @@ func TestLinesAskPrintsAnswer(t *testing.T) {
 	f.polls = 2
 	s := NewSession("", NewStore(t.TempDir()))
 	s.SetModel("model-1", "Sales")
-	s.Command("/topic Orders")
+	s.SetTopic("Orders")
 
 	out, errOut, err := runLines(t, c, s, "how many \\\norders\n\n/status\n")
 	if err != nil {
@@ -953,5 +970,88 @@ func TestLinesGivesUpOnPolls(t *testing.T) {
 				t.Errorf("status requested %d times, want %d", polls, tt.wantPolls)
 			}
 		})
+	}
+}
+
+func TestResolveTopic(t *testing.T) {
+	f, c := newFake(t)
+	ctx := context.Background()
+	for arg, want := range map[string]string{"Orders": "Orders", "orders": "Orders", "order facts": "Orders", "ALL_SALES": "all_sales"} {
+		if got, err := ResolveTopic(ctx, c, "model-1", "", arg); err != nil || got != want {
+			t.Errorf("ResolveTopic(%q) = %q, %v; want %q", arg, got, err, want)
+		}
+	}
+	_, err := ResolveTopic(ctx, c, "model-1", "b-1", "Nope")
+	if err == nil || !strings.Contains(err.Error(), `no topic "Nope"`) || !strings.Contains(err.Error(), "Orders, all_sales") {
+		t.Errorf("unknown topic error = %v", err)
+	}
+	if got := f.topicQueries[len(f.topicQueries)-1]; got != "branch_id=b-1" {
+		t.Errorf("topics query on a branch = %q", got)
+	}
+}
+
+func TestTopicBelongsToItsModel(t *testing.T) {
+	s := NewSession("", nil)
+	if out, _ := s.Command("/topic Orders"); out.Action != ActNone || out.Blocks[0].Kind != BlockError {
+		t.Errorf("/topic with no model = %+v", out)
+	}
+	s.SetModel("model-1", "Sales")
+	s.SetTopic("Orders")
+	s.SetModel("model-1", "Sales")
+	if s.Topic != "Orders" {
+		t.Errorf("choosing the same model dropped the topic")
+	}
+	s.SetBranch(Branch{ID: "b-1"})
+	s.SetModel("model-2", "")
+	if s.Topic != "" || s.Branch != "" {
+		t.Errorf("topic %q, branch %q kept across a change of model", s.Topic, s.Branch)
+	}
+	if out, _ := NewSession("", nil).Command("/branch b-1"); out.Action != ActNone || out.Blocks[0].Kind != BlockError {
+		t.Errorf("/branch with no model = %+v", out)
+	}
+}
+
+func TestLinesTopicIsChecked(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	_, errOut, _ := runLines(t, c, s, "/topic Nope\n")
+	if s.Topic != "" || !strings.Contains(errOut, `no topic "Nope"`) {
+		t.Errorf("unknown topic: topic %q, stderr %q", s.Topic, errOut)
+	}
+	_, errOut, _ = runLines(t, c, s, "/topic order facts\n")
+	if s.Topic != "Orders" || !strings.Contains(errOut, "topic: Orders") {
+		t.Errorf("known topic: topic %q, stderr %q", s.Topic, errOut)
+	}
+}
+
+func TestResolveBranch(t *testing.T) {
+	_, c := newFake(t)
+	ctx := context.Background()
+	for _, arg := range []string{"b-1", "org-b-1", "FIX-JOINS"} {
+		if b, err := ResolveBranch(ctx, c, "model-1", arg); err != nil || b.ID != "b-1" {
+			t.Errorf("ResolveBranch(%q) = %+v, %v; want b-1", arg, b, err)
+		}
+	}
+	_, err := ResolveBranch(ctx, c, "model-1", "nope")
+	if err == nil || !strings.Contains(err.Error(), `no branch "nope"`) || !strings.Contains(err.Error(), "fix-joins, Q4") {
+		t.Errorf("unknown branch error = %v", err)
+	}
+	if _, err := ResolveBranch(ctx, c, "model-9", "b-1"); err == nil {
+		t.Error("a model the API did not return gave no error")
+	}
+}
+
+func TestLinesBranchIsChecked(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	_, errOut, _ := runLines(t, c, s, "/branch nope\n")
+	if s.Branch != "" || !strings.Contains(errOut, `no branch "nope"`) {
+		t.Errorf("unknown branch: branch %q, stderr %q", s.Branch, errOut)
+	}
+	_, errOut, _ = runLines(t, c, s, "/branch q4\n")
+	if s.Branch != "b-2" || !strings.Contains(errOut, "branch: Q4 (b-2)") {
+		t.Errorf("known branch: branch %q, stderr %q", s.Branch, errOut)
 	}
 }
