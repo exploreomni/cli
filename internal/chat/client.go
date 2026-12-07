@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/exploreomni/omni-cli/internal/auth"
 	"github.com/exploreomni/omni-cli/internal/config"
@@ -75,6 +76,40 @@ func transient(ctx context.Context, err error) bool {
 	return true
 }
 
+// stallTimeout is how long a running job can go without its status changing
+// before it is given up on. A job has no time limit of its own, so the wait
+// is bounded by signs of life instead: its state, its record's updatedAt and
+// its progress all count.
+var stallTimeout = 10 * time.Minute
+
+// errStalled reports a job given up on because its status stopped changing.
+var errStalled = errors.New("the job reported nothing new")
+
+// stallWatch tracks when a running job's status last changed.
+type stallWatch struct {
+	seen  string
+	since time.Time
+}
+
+// stalled records a status read at now and reports whether the job has gone
+// stallTimeout without a change.
+func (w *stallWatch) stalled(st *JobStatus, now time.Time) bool {
+	sig := st.State + "\x00" + st.UpdatedAt
+	if p := st.Progress; p != nil {
+		sig += "\x00" + p.UpdatedAt + "\x00" + strconv.Itoa(p.Iteration) + "\x00" + p.Message
+	}
+	if w.since.IsZero() || sig != w.seen {
+		w.seen, w.since = sig, now
+		return false
+	}
+	return now.Sub(w.since) >= stallTimeout
+}
+
+// stalledError words errStalled for the user.
+func stalledError() error {
+	return fmt.Errorf("%w for %s: stopped waiting and asked Omni to cancel it", errStalled, elapsed(stallTimeout))
+}
+
 // Attachment is an image or PDF sent with a prompt.
 type Attachment struct {
 	Data     string `json:"data"`
@@ -101,9 +136,12 @@ type SubmitResponse struct {
 
 // JobStatus is a job's state while it runs and once it has finished.
 type JobStatus struct {
-	State    string `json:"state"`
-	Progress *struct {
-		Message string `json:"message"`
+	State     string `json:"state"`
+	UpdatedAt string `json:"updatedAt"`
+	Progress  *struct {
+		Message   string `json:"message"`
+		Iteration int    `json:"iteration"`
+		UpdatedAt string `json:"updatedAt"`
 	} `json:"progress"`
 	Error     *JobError `json:"error"`
 	ModelID   string    `json:"modelId"`
@@ -293,27 +331,32 @@ const (
 	maxModelPages = 20
 )
 
-// ModelName looks up one model's name by its ID. It returns "" when the model
-// is not among the explorable ones or has no name.
-func (c *Client) ModelName(ctx context.Context, id string) (string, error) {
+// FindModel looks up one explorable model by its ID, reporting whether there
+// is one.
+func (c *Client) FindModel(ctx context.Context, id string) (Model, bool, error) {
 	var out struct {
 		Records []Model `json:"records"`
 	}
-	q := url.Values{"modelId": {id}}
+	q := url.Values{"modelId": {id}, "explorable": {"true"}}
 	if err := c.do(ctx, http.MethodGet, "/api/v1/models?"+q.Encode(), nil, &out); err != nil {
-		return "", err
+		return Model{}, false, err
 	}
 	for _, m := range out.Records {
-		if m.ID == id {
-			return m.Name, nil
+		if m.ID == id && m.DeletedAt == nil {
+			return m, true, nil
 		}
 	}
+	// A reply without the model is not taken as proof it does not exist.
 	models, err := c.Models(ctx)
 	if err != nil {
-		return "", err
+		return Model{}, false, err
 	}
-	m, _ := MatchModel(models, id)
-	return m.Name, nil
+	for _, m := range models {
+		if m.ID == id {
+			return m, true, nil
+		}
+	}
+	return Model{}, false, nil
 }
 
 // Models lists the models that can be explored directly, deleted ones left out.

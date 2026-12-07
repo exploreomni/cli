@@ -435,6 +435,28 @@ func TestTUIResolvesModelName(t *testing.T) {
 	h2.wantScreen(" 01234567 ─")
 }
 
+func TestTUIGivesUpOnAStalledJob(t *testing.T) {
+	f, c := newFake(t)
+	f.polls = 1 << 30
+	s := NewSession("", nil)
+	s.SetModel("model-1", "")
+	h := newHarness(t, c, s)
+	h.send(typed("slow question"))
+	_, cmd := h.m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, cmd = h.m.Update(request(cmd)) // submitted
+	_, _ = h.m.Update(cmd())          // first status: executing
+	if !h.m.busy() {
+		t.Fatal("not waiting on the job")
+	}
+	// The same status again, after the job has been silent too long.
+	h.m.stall.since = time.Now().Add(-stallTimeout)
+	h.send(pollMsg{jobID: h.m.jobID})
+	if h.m.busy() || len(f.cancelled) != 1 {
+		t.Errorf("busy %v, cancel requests %d; want the wait over and the job cancelled", h.m.busy(), len(f.cancelled))
+	}
+	h.wantScreen("the job reported nothing new for 10m 0s", "stopped after")
+}
+
 func TestTUISpinnerTicksOnlyWhileBusy(t *testing.T) {
 	_, c := newFake(t)
 	s := NewSession("", nil)

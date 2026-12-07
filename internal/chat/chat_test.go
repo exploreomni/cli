@@ -198,24 +198,75 @@ func TestClientModelsFollowsPagesAndSkipsDeleted(t *testing.T) {
 	}
 }
 
-func TestClientModelNameAsksForOneModel(t *testing.T) {
+func TestClientFindModelAsksForOneModel(t *testing.T) {
 	f, c := newFake(t)
-	name, err := c.ModelName(context.Background(), "model-1")
-	if err != nil || name != "Sales" {
-		t.Fatalf("ModelName = %q, %v; want Sales", name, err)
+	m, ok, err := c.FindModel(context.Background(), "model-1")
+	if err != nil || !ok || m.Name != "Sales" {
+		t.Fatalf("FindModel = %+v, %v, %v; want Sales", m, ok, err)
 	}
-	if len(f.modelQueries) != 1 || f.modelQueries[0] != "modelId=model-1" {
+	if len(f.modelQueries) != 1 || f.modelQueries[0] != "explorable=true&modelId=model-1" {
 		t.Errorf("requests = %q, want one filtered by modelId", f.modelQueries)
 	}
 
-	// A reply that does not hold the model is not trusted for its name: the
-	// listing is searched.
+	// A reply that does not hold the model is not trusted: the listing is
+	// searched.
 	f.ignoreModelFilter = true
-	if name, err := c.ModelName(context.Background(), "model-1"); err != nil || name != "Sales" {
-		t.Errorf("ModelName with the filter ignored = %q, %v; want Sales", name, err)
+	if m, ok, err := c.FindModel(context.Background(), "model-1"); err != nil || !ok || m.Name != "Sales" {
+		t.Errorf("FindModel with the filter ignored = %+v, %v, %v; want Sales", m, ok, err)
 	}
-	if name, err := c.ModelName(context.Background(), "model-unknown"); err != nil || name != "" {
-		t.Errorf("ModelName of an unknown model = %q, %v; want no name", name, err)
+	if _, ok, err := c.FindModel(context.Background(), "model-unknown"); err != nil || ok {
+		t.Errorf("FindModel of an unknown model = %v, %v; want not found", ok, err)
+	}
+}
+
+func TestStallWatch(t *testing.T) {
+	var w stallWatch
+	at := func(min int) time.Time { return time.Unix(0, 0).Add(time.Duration(min) * time.Minute) }
+	running := func(progressAt string) *JobStatus {
+		st := &JobStatus{State: "EXECUTING", UpdatedAt: "t0"}
+		if progressAt != "" {
+			st.Progress = &struct {
+				Message   string `json:"message"`
+				Iteration int    `json:"iteration"`
+				UpdatedAt string `json:"updatedAt"`
+			}{Message: "Running query", Iteration: 1, UpdatedAt: progressAt}
+		}
+		return st
+	}
+	steps := []struct {
+		min  int
+		st   *JobStatus
+		want bool
+	}{
+		{0, &JobStatus{State: "QUEUED", UpdatedAt: "t0"}, false},
+		{9, &JobStatus{State: "QUEUED", UpdatedAt: "t0"}, false},
+		{12, running(""), false},   // a new state is a sign of life
+		{21, running("p1"), false}, // so is progress
+		{30, running("p2"), false}, // a long job that keeps reporting is waited for
+		{39, running("p2"), false},
+		{40, running("p2"), true}, // ten minutes with nothing new
+	}
+	for _, step := range steps {
+		if got := w.stalled(step.st, at(step.min)); got != step.want {
+			t.Errorf("at %dm: stalled = %v, want %v", step.min, got, step.want)
+		}
+	}
+}
+
+func TestLinesGivesUpOnAStalledJob(t *testing.T) {
+	f, c := newFake(t)
+	f.polls = 1 << 30 // the status never changes
+	old := stallTimeout
+	stallTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { stallTimeout = old })
+	s := NewSession("", nil)
+	s.SetModel("model-1", "")
+	out, errOut, err := runLines(t, c, s, "q\n")
+	if !errors.Is(err, ErrAskFailed) || !strings.Contains(errOut, "the job reported nothing new") || out != "" {
+		t.Errorf("err = %v, stdout = %q, stderr = %q", err, out, errOut)
+	}
+	if len(f.cancelled) != 1 {
+		t.Errorf("job cancelled %d times, want once", len(f.cancelled))
 	}
 }
 

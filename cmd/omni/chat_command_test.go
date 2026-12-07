@@ -162,6 +162,13 @@ func TestChatCmd_ModelByNameAndUnknownModel(t *testing.T) {
 	if gotModel != "" {
 		t.Errorf("a question was submitted to %q", gotModel)
 	}
+	// An ID is checked the same way: one from another profile is refused.
+	const otherID = "0b7f0a52-5d0f-4c5e-9a53-0d2f6f1f8a11"
+	root, _, _ = newChatRoot("how many?\n")
+	root.SetArgs([]string{"chat", "-m", otherID})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), otherID) || gotModel != "" {
+		t.Fatalf("chat -m <unknown ID> = %v, submitted to %q; want it refused", err, gotModel)
+	}
 	gotModel = ""
 	root, _, _ = newChatRoot("again?\n")
 	root.SetArgs([]string{"chat"})

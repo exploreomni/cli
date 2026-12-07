@@ -161,6 +161,11 @@ func (l *Lines) ask(ctx context.Context, prompt string) {
 			l.failed = true
 			return
 		}
+		if errors.Is(err, errStalled) {
+			stop, cancel := context.WithTimeout(ctx, cancelTimeout)
+			defer cancel()
+			_ = l.Client.Cancel(stop, sub.JobID)
+		}
 		l.fail(err)
 		return
 	}
@@ -180,6 +185,7 @@ func (l *Lines) ask(ctx context.Context, prompt string) {
 // wait polls a job until it finishes, writing each new progress message.
 func (l *Lines) wait(ctx context.Context, jobID string) (*JobStatus, error) {
 	last, failures := "", 0
+	var watch stallWatch
 	for {
 		st, err := l.Client.Status(ctx, jobID)
 		switch {
@@ -187,6 +193,9 @@ func (l *Lines) wait(ctx context.Context, jobID string) (*JobStatus, error) {
 			failures = 0
 			if st.Terminal() {
 				return st, nil
+			}
+			if watch.stalled(st, time.Now()) {
+				return nil, stalledError()
 			}
 			if msg := st.ProgressMessage(); msg != last {
 				fmt.Fprintln(l.Err, output.SingleLine(msg))

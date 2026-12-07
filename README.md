@@ -193,6 +193,8 @@ omni chat --resume                # pick a recent conversation to continue
 omni chat --resume=<conversation-id>
 ```
 
+A job can run as long as it keeps reporting progress. If its status has not changed for 10 minutes, the chat stops waiting and cancels it.
+
 The model, topic and branch are remembered per profile, so later runs start where the last one left off. The profile is `--profile`, else `OMNI_CHAT_PROFILE`, else the default profile.
 
 At a terminal the chat is full-screen:

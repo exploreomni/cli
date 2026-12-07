@@ -148,12 +148,18 @@ func MatchModel(models []Model, arg string) (Model, bool) {
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
-// ResolveModel turns what the user gave for a model into a model: an ID is
-// taken as given, and anything else is looked up among the explorable models
-// by ID or by name, ignoring case.
+// ResolveModel turns what the user gave for a model into one of the
+// explorable models, matched by ID or by name ignoring case.
 func ResolveModel(ctx context.Context, c *Client, arg string) (Model, error) {
 	if uuidRE.MatchString(arg) {
-		return Model{ID: arg}, nil
+		m, ok, err := c.FindModel(ctx, arg)
+		if err != nil {
+			return Model{}, err
+		}
+		if !ok {
+			return Model{}, fmt.Errorf("no explorable model with the ID or name %q", arg)
+		}
+		return m, nil
 	}
 	models, err := c.Models(ctx)
 	if err != nil {

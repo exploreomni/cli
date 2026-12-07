@@ -88,6 +88,8 @@ type tui struct {
 	cancelRequested bool
 	// pollFailures counts the status requests that have failed in a row.
 	pollFailures int
+	// stall watches the running job for signs of life.
+	stall stallWatch
 	// outcome says how the last question ended and how long it took.
 	outcome string
 	// loading names a request other than a question that is in flight.
@@ -238,8 +240,8 @@ func (m *tui) fetchModelName() tea.Cmd {
 	}
 	return func() tea.Msg {
 		// On an error the ID is shown in the name's place.
-		name, _ := m.client.ModelName(m.ctx, id)
-		return modelNameMsg{id: id, name: name}
+		model, _, _ := m.client.FindModel(m.ctx, id)
+		return modelNameMsg{id: id, name: model.Name}
 	}
 }
 
@@ -332,6 +334,11 @@ func (m *tui) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pollFailures = 0
 		if !msg.st.Terminal() {
+			if m.stall.stalled(msg.st, time.Now()) {
+				m.endAsk("stopped after")
+				m.fail(stalledError())
+				return m, m.cancelJob(jobID)
+			}
 			if !m.cancelRequested {
 				m.progress = msg.st.ProgressMessage()
 			}
@@ -556,7 +563,7 @@ func (m *tui) ask(prompt string) tea.Cmd {
 		m.add(Block{Kind: BlockNote, Text: n})
 	}
 	m.asking, m.jobID, m.cancelRequested = true, "", false
-	m.pollFailures, m.outcome = 0, ""
+	m.pollFailures, m.outcome, m.stall = 0, "", stallWatch{}
 	m.progress, m.started = "sending", time.Now()
 	m.view.GotoBottom()
 	return m.submit(req)
