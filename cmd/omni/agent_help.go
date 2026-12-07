@@ -118,6 +118,17 @@ on within 2 minutes; otherwise use OMNI_API_TOKEN instead.
 - Use "omni documents v2-patch-draft --schema --field <path>" to learn the
   accepted shape of a subtree instead of guessing from the v2-get output.
 
+### Write or edit an app
+  # Read the window.omni SDK reference and your org's app policy BEFORE
+  # writing or editing app HTML. Narrow it with --sections:
+  omni apps runtime
+  omni apps runtime --sections core,drill
+
+  # Then write the app on the document's main draft and publish it:
+  omni documents put-app-auto-draft <identifier> --html @app.html
+  omni documents patch-app-auto-draft <identifier> --html-edits @edits.json
+  omni documents v2-publish-draft <identifier>
+
 ### Search Omni documentation
   omni ai search-omni-docs "how do I..."
   # or: omni ai search-omni-docs --body '{"question":"how do I..."}'
@@ -129,6 +140,7 @@ Multipart body fields are generated as flags; binary fields take file paths.
 ## Command Groups
   ai            AI-powered query generation, jobs, doc search
   ai-eval       AI eval prompt set management
+  apps          App runtime reference (window.omni), app downloads
   connections   Manage database connections
   content       List content across the org
   dashboards    Download dashboards, manage filters
