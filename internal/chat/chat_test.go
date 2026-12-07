@@ -30,6 +30,8 @@ type fakeAPI struct {
 	// statusErrs status requests are answered with statusErrCode first.
 	statusErrs    int
 	statusErrCode int
+	// statusHangs makes status requests wait until the client gives up.
+	statusHangs bool
 
 	submits   []SubmitRequest
 	statusHit int
@@ -69,6 +71,13 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		reply(map[string]any{"jobId": "job-1", "conversationId": "conv-1"})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/job-1":
+		if f.statusHangs {
+			f.statusHit++
+			f.mu.Unlock()
+			<-r.Context().Done()
+			f.mu.Lock()
+			return
+		}
 		if f.statusErrs > 0 {
 			f.statusErrs--
 			w.WriteHeader(f.statusErrCode)
@@ -250,6 +259,39 @@ func TestStallWatch(t *testing.T) {
 		if got := w.stalled(step.st, at(step.min)); got != step.want {
 			t.Errorf("at %dm: stalled = %v, want %v", step.min, got, step.want)
 		}
+	}
+}
+
+func TestLinesRequestsTimeOut(t *testing.T) {
+	f, c := newFake(t)
+	f.statusHangs = true
+	old := requestTimeout
+	requestTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { requestTimeout = old })
+	s := NewSession("", nil)
+	s.SetModel("model-1", "")
+	_, errOut, err := runLines(t, c, s, "q\n")
+	if !errors.Is(err, ErrAskFailed) || !strings.Contains(errOut, "deadline exceeded") {
+		t.Errorf("err = %v, stderr = %q; want the wait to end on a timed-out request", err, errOut)
+	}
+	// A request that times out is retried like any other network failure.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.statusHit != maxPollFailures+1 {
+		t.Errorf("status requested %d times, want %d", f.statusHit, maxPollFailures+1)
+	}
+}
+
+func TestRenderMarkdownDropsParkedCharacters(t *testing.T) {
+	// U+E01B is where an escaped ESC would be parked: text that arrives
+	// with it must not come out as one.
+	for _, text := range []string{"total \uE01B[2J rows", "`code \uE01B]0;x\uE007`", "| a |\n|---|\n| \uE01B[2J |"} {
+		if out := RenderMarkdown(text, 80); strings.Contains(out, "\x1b[2J") || strings.Contains(out, "\x1b]0;") || strings.Contains(out, "\x07") {
+			t.Errorf("RenderMarkdown(%q) = %q, which carries a control sequence from the text", text, out)
+		}
+	}
+	if out := (Block{Kind: BlockAnswer, Text: "a \uE01B[2J b"}).Render(80); strings.Contains(out, "\x1b[2J") {
+		t.Errorf("answer block = %q", out)
 	}
 }
 
@@ -548,6 +590,16 @@ func TestSessionCommands(t *testing.T) {
 	s.Command("/branch b-1")
 	if got := NewSession("", store).Scope; got != (Scope{Model: "model-1", ModelName: "Sales", Topic: "Orders", Branch: "b-1"}) {
 		t.Errorf("remembered scope = %+v", got)
+	}
+	// With no argument the scope is shown, not changed.
+	for _, cmd := range []string{"/topic", "/branch"} {
+		out, _ := s.Command(cmd)
+		if s.Topic != "Orders" || s.Branch != "b-1" || len(out.Blocks) != 1 {
+			t.Errorf("%s changed the scope: topic %q branch %q", cmd, s.Topic, s.Branch)
+		}
+	}
+	if out, _ := s.Command("/topic"); out.Blocks[0].Text != "topic: Orders" {
+		t.Errorf("/topic showed %q", out.Blocks[0].Text)
 	}
 	s.Command("/topic -")
 	if s.Topic != "" {

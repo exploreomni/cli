@@ -30,8 +30,20 @@ var (
 )
 
 // shielded is where a literal character is parked while the inline patterns
-// run, so an escaped or code-span "*" or "[" isn't read as markup.
+// run, so an escaped or code-span "*" or "[" isn't read as markup. Text is
+// cleared of that range first (unpark), so nothing in it can come back as a
+// character it never was.
 const shielded = 0xE000
+
+// unpark drops the characters of the shielded range from text.
+func unpark(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= shielded && r < shielded+0x80 {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 func shield(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -56,7 +68,7 @@ func unshield(s string) string {
 // wrapped to width columns; width <= 0 leaves lines unwrapped. Control
 // characters in the text are dropped.
 func RenderMarkdown(text string, width int) string {
-	lines := strings.Split(output.Sanitize(text), "\n")
+	lines := strings.Split(unpark(output.Sanitize(text)), "\n")
 	var out []string
 	inCode := false
 	for i := 0; i < len(lines); i++ {

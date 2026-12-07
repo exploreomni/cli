@@ -29,6 +29,8 @@ func chatServer(t *testing.T, state string, gotModel *string) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{"records": []any{
 				map[string]any{"id": "model-7", "name": "Sales"},
 			}})
+		case r.Method == "GET" && r.URL.Path == "/api/v1/ai/conversations/c1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "c1", "messages": []any{}})
 		case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/j1":
 			_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "error": map[string]any{"message": "boom"}})
 		case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/j1/result":
@@ -103,7 +105,7 @@ func TestChatCmd_PipedWithoutModelOrConversationFails(t *testing.T) {
 	root, out, _ = newChatRoot("how many?\n")
 	root.SetArgs([]string{"chat", "-m", "model-7", "--resume"})
 	err := root.Execute()
-	if err == nil || !strings.Contains(err.Error(), "--resume=<conversation-id>") || out.Len() != 0 || gotModel != "" {
+	if err == nil || !strings.Contains(err.Error(), "--resume <conversation-id>") || out.Len() != 0 || gotModel != "" {
 		t.Errorf("chat --resume on a pipe = %v, stdout %q, submitted to %q", err, out, gotModel)
 	}
 
@@ -113,6 +115,36 @@ func TestChatCmd_PipedWithoutModelOrConversationFails(t *testing.T) {
 	root.SetArgs([]string{"chat", "-m", "model-7", "--resume=conv-missing"})
 	if err := root.Execute(); err == nil || gotModel != "" {
 		t.Errorf("chat --resume=<unknown> = %v, submitted to %q", err, gotModel)
+	}
+}
+
+func TestChatCmd_ResumeTakesItsIDEitherWay(t *testing.T) {
+	var gotModel string
+	ts := chatServer(t, "COMPLETE", &gotModel)
+	setEmailLookupEnv(t, ts.URL)
+	t.Setenv("OMNI_CONFIG_DIR", t.TempDir())
+
+	for _, args := range [][]string{
+		{"chat", "-m", "model-7", "--resume", "c1"},
+		{"chat", "-m", "model-7", "--resume=c1"},
+		{"chat", "--resume", "c1", "-m", "model-7"},
+	} {
+		root, out, errOut := newChatRoot("how many?\n")
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil {
+			t.Errorf("%v: %v\nstderr: %s", args, err, errOut)
+		}
+		if !strings.Contains(errOut.String(), "resumed c1") || !strings.Contains(out.String(), "Forty-two.") {
+			t.Errorf("%v: stderr %q, stdout %q; want the conversation resumed and the answer", args, errOut, out)
+		}
+	}
+
+	// An argument is only ever --resume's ID.
+	gotModel = ""
+	root, _, _ := newChatRoot("how many?\n")
+	root.SetArgs([]string{"chat", "-m", "model-7", "stray"})
+	if err := root.Execute(); err == nil || gotModel != "" {
+		t.Errorf("chat with a stray argument = %v, submitted to %q; want it refused", err, gotModel)
 	}
 }
 

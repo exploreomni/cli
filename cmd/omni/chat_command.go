@@ -41,9 +41,19 @@ notes on stderr, exiting non-zero if a question went unanswered. Nothing is
 asked for in this mode, so the model comes from -m or the one remembered:
 
   echo "how many users signed up last week?" | omni chat -m <model-id>`,
-		Args: cobra.NoArgs,
+		// --resume takes its ID optionally, so one written after a space
+		// arrives as an argument.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && resume == resumePick {
+				return nil
+			}
+			return cobra.NoArgs(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
+			if len(args) == 1 {
+				resume = args[0]
+			}
 			if !cmd.Flags().Changed("profile") {
 				if p := os.Getenv("OMNI_CHAT_PROFILE"); p != "" {
 					if err := cmd.Flags().Set("profile", p); err != nil {
@@ -82,7 +92,7 @@ asked for in this mode, so the model comes from -m or the one remembered:
 		},
 	}
 	cmd.Flags().StringVarP(&model, "model", "m", "", "ID or name of the model to ask (default: the one used last with this profile)")
-	cmd.Flags().StringVar(&resume, "resume", "", "resume a conversation: --resume=<conversation-id>, or --resume to pick from recent ones")
+	cmd.Flags().StringVar(&resume, "resume", "", "resume a conversation: --resume <conversation-id>, or --resume alone to pick from recent ones")
 	cmd.Flags().Lookup("resume").NoOptDefVal = resumePick
 	root.AddCommand(cmd)
 }
@@ -99,7 +109,7 @@ func runChat(ctx context.Context, cmd *cobra.Command, session *chat.Session, cli
 		return chat.RunTUI(ctx, session, client, resumeID, pick)
 	}
 	if pick {
-		return errors.New("--resume needs a conversation ID when input or output is not a terminal: --resume=<conversation-id>")
+		return errors.New("--resume needs a conversation ID when input or output is not a terminal: --resume <conversation-id>")
 	}
 	lines := &chat.Lines{
 		Session: session,

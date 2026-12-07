@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"charm.land/bubbles/v2/list"
 	"context"
 	"fmt"
 	"strings"
@@ -56,7 +57,7 @@ func (h *harness) run(cmd tea.Cmd) {
 		for _, c := range msg {
 			h.run(c)
 		}
-	case submittedMsg, statusMsg, pollMsg, resultMsg, cancelledMsg, modelsMsg, modelNameMsg, conversationsMsg, resumedMsg:
+	case submittedMsg, statusMsg, pollMsg, resultMsg, cancelledMsg, modelsMsg, modelNameMsg, conversationsMsg, resumedMsg, list.FilterMatchesMsg:
 		h.send(msg)
 	}
 }
@@ -216,6 +217,16 @@ func TestTUIModelPicker(t *testing.T) {
 	if s.Model != "model-1" || s.ModelName != "Sales" {
 		t.Errorf("filtered pick chose %q (%q), want model-1", s.Model, s.ModelName)
 	}
+	// The filter narrows the list to its matches, wherever they sit in it.
+	h.typeLine("/model")
+	h.send(typed("/"))
+	h.send(typed("unnamed"))
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s.Model != "model-2" {
+		t.Errorf("filtering for the second model chose %q, want model-2", s.Model)
+	}
+	h.typeLine("/model sales")
 	h.typeLine("/model")
 	h.send(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if h.m.picker != nil || s.Model != "model-1" {

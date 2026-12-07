@@ -190,7 +190,7 @@ omni uploads create --body '{"file":"./people.csv","modelId":"00000000-0000-0000
 omni chat                         # pick a model on the first question
 omni chat -m <model-id-or-name>   # ask a specific model
 omni chat --resume                # pick a recent conversation to continue
-omni chat --resume=<conversation-id>
+omni chat --resume <conversation-id>
 ```
 
 A job can run as long as it keeps reporting progress. If its status has not changed for 10 minutes, the chat stops waiting and cancels it.
@@ -217,7 +217,7 @@ Commands inside the chat:
 | Command | Action |
 |---------|--------|
 | `/model [n\|id\|name]` | Pick an explorable model from a list (`/` filters it), or switch to one |
-| `/topic [name]`, `/branch [id]` | Scope questions to a topic or a model branch; `-` clears |
+| `/topic [name]`, `/branch [id]` | Scope questions to a topic or a model branch; `-` clears, and no argument shows the current one |
 | `/new` | Start a new conversation, keeping the model, topic and branch |
 | `/resume [n\|id]` | Pick a recent conversation, or resume one by number or ID |
 | `/history` | Show the conversation again |

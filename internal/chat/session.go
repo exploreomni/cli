@@ -26,8 +26,8 @@ var Help = fmt.Sprintf(`/help                 this list
 /csv [path]           print the last query's result rows, or write them to path
 /open                 print the conversation's link in Omni
 /model [n|id|name]    pick an explorable model, or switch to one
-/topic [name]         scope questions to a topic ('/topic -' clears)
-/branch [id]          run against a model branch ('/branch -' clears)
+/topic [name]         scope questions to a topic, or show it ('/topic -' clears)
+/branch [id]          run against a model branch, or show it ('/branch -' clears)
 /export [path]        write the conversation as markdown
 /status               show model, topic, branch, conversation, last job
 /cancel               cancel the running job
@@ -379,12 +379,16 @@ func (s *Session) Command(line string) (Outcome, bool) {
 		}
 		return Outcome{Action: ActCancel, Arg: s.LastJob}, true
 	case "/topic":
-		s.Topic = clearable(arg)
-		s.save()
+		if arg != "" {
+			s.Topic = clearable(arg)
+			s.save()
+		}
 		return note("topic: %s", orDefault(s.Topic, "(auto)")), true
 	case "/branch":
-		s.Branch = clearable(arg)
-		s.save()
+		if arg != "" {
+			s.Branch = clearable(arg)
+			s.save()
+		}
 		return note("branch: %s", orDefault(s.Branch, "(main)")), true
 	case "/status":
 		return show(s.status()), true
@@ -502,7 +506,7 @@ func (s *Session) lastCSV() string {
 	return s.LastResult.LastCSV()
 }
 
-// clearable reads a /topic or /branch argument, where "-" or nothing clears it.
+// clearable reads a /topic or /branch argument, where "-" clears it.
 func clearable(arg string) string {
 	if arg == "-" {
 		return ""

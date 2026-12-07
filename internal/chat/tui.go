@@ -442,9 +442,12 @@ func (m *tui) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Anything else (cursor blink, paste) belongs to the input.
+	// Anything else belongs to whichever is taking input: an open picker
+	// (the matches for its filter) or the input box (cursor blink, paste).
 	if m.picker != nil {
-		return m, nil
+		var cmd tea.Cmd
+		m.picker.list, cmd = m.picker.list.Update(msg)
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)

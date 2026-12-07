@@ -76,6 +76,10 @@ func transient(ctx context.Context, err error) bool {
 	return true
 }
 
+// requestTimeout bounds one request, reply included, so a connection that
+// has gone dead fails like any other network error instead of hanging.
+var requestTimeout = 2 * time.Minute
+
 // stallTimeout is how long a running job can go without its status changing
 // before it is given up on. A job has no time limit of its own, so the wait
 // is bounded by signs of life instead: its state, its record's updatedAt and
@@ -421,7 +425,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		if err != nil {
 			return err
 		}
-		status, data, err := send(ctx, cfg, method, path, body)
+		reqCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		status, data, err := send(reqCtx, cfg, method, path, body)
+		cancel()
 		if err != nil {
 			return err
 		}
