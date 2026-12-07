@@ -15,6 +15,14 @@
       "commentId": 6279703716,
       "created_at": "2026-10-19T23:34:51Z",
       "repoId": 1176524410
+    },
+    {
+      "name": "josterga",
+      "id": 19576341,
+      "pullRequestNo": 142,
+      "commentId": 7497518534,
+      "created_at": "2026-12-07T22:02:19Z",
+      "repoId": 1176524410
     }
   ]
 }
