@@ -534,6 +534,21 @@ func TestSessionPrepare(t *testing.T) {
 	if req.Prompt != "chart.png (describe or analyze the attached file)" || len(req.Attachments) != 1 || len(notes) != 1 {
 		t.Errorf("file-only prompt: %+v notes %q", req, notes)
 	}
+
+	pdf := filepath.Join(filepath.Dir(png), "report.pdf")
+	if err := os.WriteFile(pdf, []byte("pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req, _, err = s.Prepare(png + " " + pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Prompt != "chart.png report.pdf (describe or analyze the attached files)" || len(req.Attachments) != 2 {
+		t.Errorf("prompt for two files and no text: %q with %d attachments", req.Prompt, len(req.Attachments))
+	}
+	if req, _, _ = s.Prepare("compare " + png + " " + pdf); req.Prompt != "compare chart.png report.pdf" {
+		t.Errorf("prompt for two files with text: %q", req.Prompt)
+	}
 }
 
 func TestMatchModel(t *testing.T) {
@@ -613,16 +628,28 @@ func TestLinesSubmitConflict(t *testing.T) {
 	}
 }
 
-func TestLinesPicksModelAndResumes(t *testing.T) {
+func TestLinesModelAndResumeNeverPrompt(t *testing.T) {
 	f, c := newFake(t)
 	s := NewSession("", nil)
-	out, errOut, err := runLines(t, c, s, "/model\n2\n/model Sales\n/model nope\n/resume 1\n/exit\nnever sent\n")
-	if err == nil || !strings.Contains(errOut, "no model matches 'nope'") {
-		t.Errorf("err = %v, stderr = %q", err, errOut)
+	// The line after a bare /model or /resume is the next input, not a choice
+	// from the list: "2" is a message, and with no model it is refused.
+	out, errOut, err := runLines(t, c, s, "/model\n2\n/model Sales\n/model nope\n/resume\n/resume 1\n/exit\nnever sent\n")
+	if !errors.Is(err, ErrAskFailed) {
+		t.Errorf("err = %v, want ErrAskFailed", err)
 	}
-	for _, want := range []string{"  1  Sales  model-1", "model: model-2", "model: Sales", "> how many orders", "resumed conv-1"} {
+	for _, want := range []string{"no model selected: pass -m", "model: Sales", "no model matches 'nope'", "resumed conv-1"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr missing %q:\n%s", want, errOut)
+		}
+	}
+	for _, want := range []string{"  1  Sales  model-1", "  1  2026-12-01 02:20  how many orders"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout missing %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"model:", "resumed", "number", "There were"} {
+		if strings.Contains(out, not) {
+			t.Errorf("stdout has %q, want only the two lists:\n%s", not, out)
 		}
 	}
 	// Resuming takes the model and topic of the conversation's last job.
@@ -630,7 +657,63 @@ func TestLinesPicksModelAndResumes(t *testing.T) {
 		t.Errorf("after resume: model %q topic %q conv %q result %v", s.Model, s.Topic, s.Conv, s.LastResult != nil)
 	}
 	if len(f.submits) != 0 {
-		t.Errorf("input after /exit was sent: %+v", f.submits)
+		t.Errorf("submitted %+v, want nothing: no model was set for \"2\" and the rest follows /exit", f.submits)
+	}
+}
+
+func TestLinesStdoutIsAnswersOnly(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	png := filepath.Join(t.TempDir(), "chart.png")
+	if err := os.WriteFile(png, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err := runLines(t, c, s, "what is this "+png+"\n/topic Orders\n/new\n")
+	if err != nil {
+		t.Fatalf("Run: %v\nstderr: %s", err, errOut)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(out), "There were **42** orders.") {
+		t.Errorf("stdout does not start with the answer:\n%s", out)
+	}
+	for _, note := range []string{"attached: chart.png", "topic: Orders", "new conversation"} {
+		if strings.Contains(out, note) {
+			t.Errorf("note %q written to stdout:\n%s", note, out)
+		}
+		if !strings.Contains(errOut, note) {
+			t.Errorf("stderr missing note %q:\n%s", note, errOut)
+		}
+	}
+}
+
+func TestLinesResumeAtStart(t *testing.T) {
+	_, c := newFake(t)
+	var out, errOut bytes.Buffer
+	l := &Lines{Session: NewSession("", nil), Client: c, In: strings.NewReader(""), Out: &out, Err: &errOut}
+	if !l.Resume(context.Background(), "conv-1") || l.Session.Conv != "conv-1" {
+		t.Errorf("Resume failed: conv %q, stderr %q", l.Session.Conv, &errOut)
+	}
+	if out.Len() != 0 {
+		t.Errorf("resuming wrote to stdout: %q", &out)
+	}
+}
+
+func TestSessionResumeTakesTheJobsScope(t *testing.T) {
+	conv := &Conversation{ID: "conv-1"}
+	s := NewSession("p", nil)
+	s.Scope = Scope{Model: "m", Topic: "Stale topic", Branch: "stale-branch"}
+	s.Resume(&Resumed{Conversation: conv, Status: &JobStatus{ModelID: "m"}})
+	if s.Topic != "" || s.Branch != "" {
+		t.Errorf("after resuming a job with no topic or branch: topic %q branch %q, want both empty", s.Topic, s.Branch)
+	}
+	s.Resume(&Resumed{Conversation: conv, Status: &JobStatus{ModelID: "m", TopicName: "Orders", BranchID: "b-1"}})
+	if s.Topic != "Orders" || s.Branch != "b-1" {
+		t.Errorf("after resuming a scoped job: topic %q branch %q", s.Topic, s.Branch)
+	}
+	// With no status to read, the session's scope is left alone.
+	s.Resume(&Resumed{Conversation: conv})
+	if s.Topic != "Orders" || s.Branch != "b-1" {
+		t.Errorf("resuming without a job status changed the scope: topic %q branch %q", s.Topic, s.Branch)
 	}
 }
 
@@ -681,6 +764,19 @@ func TestLinesRidesOutFailedPolls(t *testing.T) {
 	}
 }
 
+func TestLinesRidesOutRateLimitedPolls(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusRequestTimeout} {
+		f, c := newFake(t)
+		f.polls, f.statusErrs, f.statusErrCode = 1, 2, code
+		s := NewSession("", nil)
+		s.SetModel("model-1", "")
+		out, errOut, err := runLines(t, c, s, "q\n")
+		if err != nil || !strings.Contains(out, "There were **42** orders.") {
+			t.Errorf("HTTP %d on a status poll lost the answer: err %v\nstderr: %s", code, err, errOut)
+		}
+	}
+}
+
 func TestLinesGivesUpOnPolls(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -688,6 +784,7 @@ func TestLinesGivesUpOnPolls(t *testing.T) {
 		wantPolls  int
 	}{
 		{"server keeps failing", 100, http.StatusBadGateway, maxPollFailures + 1},
+		{"rate limited throughout", 100, http.StatusTooManyRequests, maxPollFailures + 1},
 		{"job refused", 100, http.StatusNotFound, 1},
 	}
 	for _, tt := range tests {

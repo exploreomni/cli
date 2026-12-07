@@ -82,6 +82,40 @@ func TestChatCmd_PipedQuestionPrintsAnswer(t *testing.T) {
 	}
 }
 
+func TestChatCmd_PipedWithoutModelOrConversationFails(t *testing.T) {
+	var gotModel string
+	ts := chatServer(t, "COMPLETE", &gotModel)
+	setEmailLookupEnv(t, ts.URL)
+	t.Setenv("OMNI_CONFIG_DIR", t.TempDir())
+
+	// No model remembered and none given: the question is refused, and the
+	// next line is not read as a choice of model.
+	root, out, errOut := newChatRoot("how many?\n1\n")
+	root.SetArgs([]string{"chat"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("chat with no model returned no error")
+	}
+	if !strings.Contains(errOut.String(), "pass -m") || out.Len() != 0 || gotModel != "" {
+		t.Errorf("stderr = %q, stdout = %q, submitted to %q; want a pointer to -m and nothing else", errOut, out, gotModel)
+	}
+
+	// --resume with no ID picks from a list, which needs a terminal.
+	root, out, _ = newChatRoot("how many?\n")
+	root.SetArgs([]string{"chat", "-m", "model-7", "--resume"})
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--resume=<conversation-id>") || out.Len() != 0 || gotModel != "" {
+		t.Errorf("chat --resume on a pipe = %v, stdout %q, submitted to %q", err, out, gotModel)
+	}
+
+	// A conversation that cannot be resumed stops the run: its questions
+	// are not sent into a new conversation.
+	root, _, _ = newChatRoot("how many?\n")
+	root.SetArgs([]string{"chat", "-m", "model-7", "--resume=conv-missing"})
+	if err := root.Execute(); err == nil || gotModel != "" {
+		t.Errorf("chat --resume=<unknown> = %v, submitted to %q", err, gotModel)
+	}
+}
+
 func TestChatCmd_FailedJobExitsNonZero(t *testing.T) {
 	var gotModel string
 	ts := chatServer(t, "FAILED", &gotModel)

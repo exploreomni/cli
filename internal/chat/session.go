@@ -185,9 +185,16 @@ func (s *Session) Prepare(prompt string) (SubmitRequest, []string, error) {
 		if req.Attachments, notes, err = LoadAttachments(files); err != nil {
 			return SubmitRequest{}, nil, err
 		}
-		// A message that is only a file still needs something to ask.
-		if strings.TrimSpace(strings.Replace(text, filepath.Base(files[0]), "", 1)) == "" {
+		// A message that is only files still needs something to ask.
+		rest := text
+		for _, f := range files {
+			rest = strings.Replace(rest, filepath.Base(f), "", 1)
+		}
+		if strings.TrimSpace(rest) == "" {
 			req.Prompt = text + " (describe or analyze the attached file)"
+			if len(files) > 1 {
+				req.Prompt = text + " (describe or analyze the attached files)"
+			}
 		}
 	}
 	return req, notes, nil
@@ -300,10 +307,8 @@ func (s *Session) Resume(r *Resumed) []Block {
 		if st.ModelID != "" && st.ModelID != s.Model {
 			s.Model, s.ModelName = st.ModelID, ""
 		}
-		s.Branch = st.BranchID
-		if st.TopicName != "" {
-			s.Topic = st.TopicName
-		}
+		// The conversation continues against what its last job ran against.
+		s.Topic, s.Branch = st.TopicName, st.BranchID
 		s.save()
 	}
 	s.LastResult = r.Result

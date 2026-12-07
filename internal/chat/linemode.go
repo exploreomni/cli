@@ -38,7 +38,9 @@ var displayZone = time.Local
 var ErrAskFailed = errors.New("a question was not answered")
 
 // Lines is a chat read line by line from a stream: the front end used when
-// input or output is not a terminal.
+// input or output is not a terminal. Every input line is a message or a
+// command, so nothing is asked for interactively. Answers and the output of
+// commands go to Out; notes, progress and errors go to Err.
 type Lines struct {
 	Session *Session
 	Client  *Client
@@ -78,13 +80,12 @@ func (l *Lines) Run(ctx context.Context) error {
 	return nil
 }
 
-// Resume makes a conversation current before the first line is read: the one
-// id names, or one picked from the recent list when id is empty.
-func (l *Lines) Resume(ctx context.Context, id string) {
-	if l.in == nil {
-		l.in = bufio.NewReader(l.In)
-	}
+// Resume makes the conversation id names current before the first line is
+// read. It reports whether that worked; the reason it did not was written to
+// the error stream.
+func (l *Lines) Resume(ctx context.Context, id string) bool {
 	l.resume(ctx, id)
+	return !l.failed
 }
 
 // read returns the next input, joining lines that end in a backslash.
@@ -140,10 +141,8 @@ func (l *Lines) handle(ctx context.Context, line string) bool {
 
 func (l *Lines) ask(ctx context.Context, prompt string) {
 	if l.Session.Model == "" {
-		if l.model(ctx, ""); l.Session.Model == "" {
-			l.failed = true
-			return
-		}
+		l.fail(errors.New("no model selected: pass -m <model ID or name>, or send /model <ID or name> first"))
+		return
 	}
 	req, notes, err := l.Session.Prepare(prompt)
 	if err != nil {
@@ -220,7 +219,8 @@ func (l *Lines) wait(ctx context.Context, jobID string) (*JobStatus, error) {
 	}
 }
 
-// model switches to the model arg names, or lists them and reads a choice.
+// model switches to the model arg names by number, ID or name, or lists the
+// models when arg is empty.
 func (l *Lines) model(ctx context.Context, arg string) {
 	models, err := l.Client.Models(ctx)
 	if err != nil {
@@ -239,13 +239,7 @@ func (l *Lines) model(ctx context.Context, arg string) {
 			}
 			fmt.Fprintf(l.Out, "%s%3d  %s  %s\n", mark, i+1, m.Label(), output.SingleLine(m.ID))
 		}
-		if arg = l.choose("model number (enter to keep): "); arg == "" {
-			return
-		}
-		if n, err := strconv.Atoi(arg); err != nil || n < 1 || n > len(models) {
-			l.fail(errors.New("not a valid number"))
-			return
-		}
+		return
 	}
 	m, ok := MatchModel(models, arg)
 	if !ok {
@@ -256,7 +250,7 @@ func (l *Lines) model(ctx context.Context, arg string) {
 }
 
 // resume resumes the conversation arg names by id or by number in the recent
-// list, or lists the recent ones and reads a choice.
+// list, or lists the recent ones when arg is empty.
 func (l *Lines) resume(ctx context.Context, arg string) {
 	id := arg
 	if _, err := strconv.Atoi(arg); arg == "" || err == nil {
@@ -273,9 +267,7 @@ func (l *Lines) resume(ctx context.Context, arg string) {
 			for i, c := range convs {
 				fmt.Fprintf(l.Out, "%3d  %s  %s\n", i+1, output.SingleLine(shortTime(c.UpdatedAt)), truncate(c.Label(), 70))
 			}
-			if arg = l.choose("conversation number (enter to cancel): "); arg == "" {
-				return
-			}
+			return
 		}
 		n, err := strconv.Atoi(arg)
 		if err != nil || n < 1 || n > len(convs) {
@@ -289,20 +281,17 @@ func (l *Lines) resume(ctx context.Context, arg string) {
 		l.fail(err)
 		return
 	}
-	l.show(l.Session.Resume(r)...)
+	// The conversation so far is not repeated on output: /history prints it.
+	blocks := l.Session.Resume(r)
+	l.show(blocks[len(blocks)-1])
 }
 
-func (l *Lines) choose(prompt string) string {
-	fmt.Fprint(l.Out, prompt)
-	line, _ := l.in.ReadString('\n')
-	return strings.TrimSpace(line)
-}
-
-// show writes blocks: errors to the error stream, everything else to output.
+// show writes blocks: notes and errors to the error stream, answers and
+// command output to output.
 func (l *Lines) show(blocks ...Block) {
 	for _, b := range blocks {
 		w := l.Out
-		if b.Kind == BlockError {
+		if b.Kind == BlockError || b.Kind == BlockNote {
 			w = l.Err
 		}
 		text := b.Plain()

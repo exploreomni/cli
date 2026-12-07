@@ -227,11 +227,13 @@ Commands inside the chat:
 
 Any other `/name` is sent to Omni as a saved skill. To attach an image or PDF, drop the file onto the terminal or paste its path into a message (up to 5 files, 12 MB in total).
 
-When input or output is piped, the chat reads one message per line and prints each answer as it arrives, with progress and errors on stderr. It exits non-zero if a question went unanswered:
+When input or output is piped, the chat reads one message per line and prints each answer as it arrives. Stdout carries only answers and the output of commands such as `/csv`; progress, notes and errors go to stderr. It exits non-zero if a question went unanswered:
 
 ```bash
 echo "how many users signed up last week?" | omni chat -m <model-id>
 ```
+
+Nothing is asked for interactively in this mode. A question with no model given or remembered fails and points at `-m`, `/model` and `/resume` without an argument print their lists, and `--resume` needs a conversation ID.
 
 ## Shell completions
 

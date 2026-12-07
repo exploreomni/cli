@@ -36,8 +36,9 @@ The model, topic and branch are remembered per profile. The profile is
 --profile, else OMNI_CHAT_PROFILE, else the default profile.
 
 At a terminal the chat is full-screen. When input or output is piped it reads
-one message per line and prints each answer, exiting non-zero if a question
-went unanswered:
+one message per line and prints each answer to stdout, with progress and
+notes on stderr, exiting non-zero if a question went unanswered. Nothing is
+asked for in this mode, so the model comes from -m or the one remembered:
 
   echo "how many users signed up last week?" | omni chat -m <model-id>`,
 		Args: cobra.NoArgs,
@@ -97,6 +98,9 @@ func runChat(ctx context.Context, cmd *cobra.Command, session *chat.Session, cli
 	if stdinTTY && stdoutTTY {
 		return chat.RunTUI(ctx, session, client, resumeID, pick)
 	}
+	if pick {
+		return errors.New("--resume needs a conversation ID when input or output is not a terminal: --resume=<conversation-id>")
+	}
 	lines := &chat.Lines{
 		Session: session,
 		Client:  client,
@@ -106,8 +110,8 @@ func runChat(ctx context.Context, cmd *cobra.Command, session *chat.Session, cli
 		Styled:  stdoutTTY,
 		Width:   terminalWidth(),
 	}
-	if resume != "" {
-		lines.Resume(ctx, resumeID)
+	if resumeID != "" && !lines.Resume(ctx, resumeID) {
+		return chat.ErrAskFailed
 	}
 	return lines.Run(ctx)
 }

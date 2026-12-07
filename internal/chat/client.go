@@ -59,14 +59,17 @@ func (e *APIError) Error() string {
 const maxPollFailures = 5
 
 // transient reports whether a failed request is worth repeating: the network
-// dropped or the server had a problem, as opposed to the API refusing it.
+// dropped, the server had a problem, or it asked the client to slow down or
+// try again (429, 408), as opposed to the API refusing the request.
 func transient(ctx context.Context, err error) bool {
 	if err == nil || ctx.Err() != nil {
 		return false
 	}
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
-		return apiErr.Status >= 500
+		return apiErr.Status >= 500 ||
+			apiErr.Status == http.StatusTooManyRequests ||
+			apiErr.Status == http.StatusRequestTimeout
 	}
 	return true
 }
