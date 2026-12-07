@@ -495,7 +495,7 @@ func mergeIntoBody(sh *BodyShorthand, cmd *cobra.Command, bodySchema *base.Schem
 	if err := dec.Decode(&body); err != nil || body == nil {
 		return nil, fmt.Errorf("--%s must be a JSON object to merge promoted field flags into it", flagName)
 	}
-	if err := applyPromotedFlags(body, sh, cmd, bodySchema); err != nil {
+	if err := applyPromotedFlags(body, sh, cmd, bodySchema, true); err != nil {
 		return nil, err
 	}
 	return encodeBody(body)
@@ -529,22 +529,28 @@ func assembleBody(sh *BodyShorthand, args []string, pathParamCount int, cmd *cob
 		}
 	}
 
-	if err := applyPromotedFlags(body, sh, cmd, bodySchema); err != nil {
+	if err := applyPromotedFlags(body, sh, cmd, bodySchema, false); err != nil {
 		return nil, err
 	}
 	return encodeBody(body)
 }
 
 // applyPromotedFlags sets each promoted flag with a non-empty value on body,
-// at its (possibly dotted) FieldPath.
-func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cobra.Command, bodySchema *base.SchemaProxy) error {
+// at its (possibly dotted) FieldPath. When onlyChanged is true (merging into
+// --body), untouched flags are skipped so a flag's default cannot overwrite a
+// field supplied in the JSON body.
+func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cobra.Command, bodySchema *base.SchemaProxy, onlyChanged bool) error {
 	// Stdin can be read once: refuse a second reader before reading anything.
 	stdinFlag := ""
 	for _, fm := range sh.Flags {
 		if fm.Input == "" {
 			continue
 		}
-		if flag := cmd.Flags().Lookup(fm.FlagName); flag != nil && flag.Value.String() == "@-" {
+		flag := cmd.Flags().Lookup(fm.FlagName)
+		if flag == nil || (onlyChanged && !flag.Changed) {
+			continue
+		}
+		if flag.Value.String() == "@-" {
 			if stdinFlag != "" {
 				return fmt.Errorf("--%s and --%s both read stdin; read one of them from a file instead", stdinFlag, fm.FlagName)
 			}
@@ -554,7 +560,7 @@ func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cob
 
 	for _, fm := range sh.Flags {
 		flag := cmd.Flags().Lookup(fm.FlagName)
-		if flag == nil {
+		if flag == nil || (onlyChanged && !flag.Changed) {
 			continue
 		}
 		val := flag.Value.String()
@@ -576,6 +582,10 @@ func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cob
 			dec := json.NewDecoder(bytes.NewReader(data))
 			dec.UseNumber()
 			if err := dec.Decode(&v); err != nil || dec.More() {
+				if source == "" && looksLikePath(val) {
+					return fmt.Errorf("--%s looks like a file path, not JSON: %s\nread the file instead: --%s %s",
+						fm.FlagName, val, fm.FlagName, shellQuote("@"+val))
+				}
 				where := "--" + fm.FlagName
 				if source != "" {
 					where = source

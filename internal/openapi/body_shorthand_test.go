@@ -1020,6 +1020,43 @@ func TestShorthand_PutAppSettingsInvalidJSON(t *testing.T) {
 	}
 }
 
+// Passing a bare file path to a JSON flag without "@" points the caller at @path.
+func TestShorthand_JSONFlagBarePathHint(t *testing.T) {
+	path := writeTemp(t, "settings.json", `{"allowDownloads":true}`)
+	_, err := runShorthand(t, "documentsPutAppAutoDraft", "doc-1", "--html", "<p/>", "--settings", path)
+	if err == nil {
+		t.Fatal("expected error for bare file path on --settings")
+	}
+	if !strings.Contains(err.Error(), "looks like a file path") || !strings.Contains(err.Error(), "--settings @"+path) {
+		t.Fatalf("err = %q, want bare-path hint suggesting --settings @%s", err, path)
+	}
+}
+
+// Merging into --body only applies flags the caller actually passed, so an
+// untouched flag with a non-empty Default cannot overwrite --body.
+func TestShorthand_BodyMergeSkipsUnchangedDefaults(t *testing.T) {
+	sh := &BodyShorthand{
+		Flags: []FlagMapping{
+			{FlagName: "name", FieldPath: "name"},
+			{FlagName: "scope", FieldPath: "scope", Default: "restricted"},
+		},
+	}
+	cmd := &cobra.Command{Use: "test"}
+	cmd.Flags().String("name", "", "")
+	cmd.Flags().String("scope", "restricted", "")
+	if err := cmd.Flags().Set("name", "override"); err != nil {
+		t.Fatal(err)
+	}
+
+	merged, err := mergeIntoBody(sh, cmd, nil, `{"name":"old","scope":"organization"}`, "body")
+	if err != nil {
+		t.Fatalf("mergeIntoBody: %v", err)
+	}
+	if want := `{"name":"override","scope":"organization"}`; string(merged) != want {
+		t.Errorf("merged = %s, want %s", merged, want)
+	}
+}
+
 // The shorthand flag wins over the same field in --body.
 func TestShorthand_PutAppHTMLOverridesBody(t *testing.T) {
 	path := writeTemp(t, "app.html", "<p>file</p>")
