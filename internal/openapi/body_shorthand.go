@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -24,6 +25,9 @@ type FlagMapping struct {
 	FieldPath   string // JSON field name
 	Description string
 	Default     string
+	// Input is "" for a plain value; inputText or inputJSON let the value be
+	// read from a file with @path (@- for stdin).
+	Input string
 }
 
 // shorthandFlagValue keeps promoted body flags value-taking (so both
@@ -245,6 +249,8 @@ var bodyShorthands = map[string]*BodyShorthand{
 			{FlagName: "identifier", FieldPath: "identifier", Description: "identifier for the new document (server-minted if omitted)"},
 			{FlagName: "description", FieldPath: "description", Description: "document description"},
 			{FlagName: "folder-id", FieldPath: "folderId", Description: "destination folder ID (omit for the root folder)"},
+			{FlagName: "app-html", FieldPath: "app.html", Description: "create an app document with this HTML", Input: inputText},
+			{FlagName: "app-settings", FieldPath: "app.settings", Description: "app settings for --app-html", Input: inputJSON},
 		},
 		ExampleShort: `omni documents v2-create 770e8400-e29b-41d4-a716-446655440002 "Q3 Revenue"`,
 		ExampleJSON:  `omni documents v2-create --body '{"modelId":"770e8400-...","name":"Q3 Revenue"}'`,
@@ -268,12 +274,56 @@ var bodyShorthands = map[string]*BodyShorthand{
 		ExampleShort: `omni documents v2-patch-draft-by-identifier <identifier> <draft-identifier> --name "Edited"`,
 		ExampleJSON:  `omni documents v2-patch-draft-by-identifier <identifier> <draft-identifier> --body '{"name":"Edited"}'`,
 	},
+
+	// Apps. The HTML is a whole document, which is miserable to escape into a
+	// JSON string by hand, so it gets a flag that reads @file like --body does.
+	"documentsPutAppAutoDraft": {
+		Flags: []FlagMapping{
+			{FlagName: "html", FieldPath: "html", Description: "the complete app HTML document", Input: inputText},
+			{FlagName: "settings", FieldPath: "settings", Description: "app settings (replaces the current ones; omit to keep them)", Input: inputJSON},
+		},
+		ExampleShort: `omni documents put-app-auto-draft <identifier> --html @app.html`,
+		ExampleJSON:  `omni documents put-app-auto-draft <identifier> --body '{"html":"<!DOCTYPE html>..."}'`,
+	},
+	"documentsPutApp": {
+		Flags: []FlagMapping{
+			{FlagName: "html", FieldPath: "html", Description: "the complete app HTML document", Input: inputText},
+			{FlagName: "settings", FieldPath: "settings", Description: "app settings (replaces the current ones; omit to keep them)", Input: inputJSON},
+		},
+		ExampleShort: `omni documents put-app <identifier> <draft-identifier> --html @app.html`,
+		ExampleJSON:  `omni documents put-app <identifier> <draft-identifier> --body '{"html":"<!DOCTYPE html>..."}'`,
+	},
+	"documentsPatchAppAutoDraft": {
+		Flags: []FlagMapping{
+			{FlagName: "html-edits", FieldPath: "htmlEdits", Description: "targeted edits to the current HTML, applied in order", Input: inputJSON},
+			{FlagName: "settings", FieldPath: "settings", Description: "app settings (replaces the current ones; omit to keep them)", Input: inputJSON},
+		},
+		ExampleShort: `omni documents patch-app-auto-draft <identifier> --html-edits @edits.json`,
+		ExampleJSON:  `omni documents patch-app-auto-draft <identifier> --body '{"htmlEdits":[...]}'`,
+	},
+	"documentsPatchApp": {
+		Flags: []FlagMapping{
+			{FlagName: "html-edits", FieldPath: "htmlEdits", Description: "targeted edits to the current HTML, applied in order", Input: inputJSON},
+			{FlagName: "settings", FieldPath: "settings", Description: "app settings (replaces the current ones; omit to keep them)", Input: inputJSON},
+		},
+		ExampleShort: `omni documents patch-app <identifier> <draft-identifier> --html-edits @edits.json`,
+		ExampleJSON:  `omni documents patch-app <identifier> <draft-identifier> --body '{"htmlEdits":[...]}'`,
+	},
 }
 
-// bodyExclusiveSuffix is appended to every promoted flag's help text. Promoted
-// flags assemble a JSON body, so they are rejected at runtime when --body /
-// --json-body is also supplied (see applyBodyShorthand).
-const bodyExclusiveSuffix = " (cannot be combined with --body)"
+// bodyMergeSuffix is appended to every promoted flag's help text. Promoted
+// flags may be combined with --body / --json-body: the JSON is parsed and each
+// promoted flag that was given is set on top of it (see applyBodyShorthand).
+const bodyMergeSuffix = " (overrides the same field in --body)"
+
+// Promoted flag input kinds (FlagMapping.Input).
+const (
+	// inputText takes the value as literal text, or reads it from a file with
+	// @path (@- for stdin) — the same convention as --body.
+	inputText = "text"
+	// inputJSON takes a JSON value, inline or from @path (@- for stdin).
+	inputJSON = "json"
+)
 
 // GetBodyShorthand returns the shorthand for an operation, or nil if none exists.
 func GetBodyShorthand(operationID string) *BodyShorthand {
@@ -292,10 +342,10 @@ func applyBodyShorthand(cmd *cobra.Command, op *operationInfo, sh *BodyShorthand
 
 	// Keep promoted flags value-taking so callers can use an explicit value such
 	// as `--run-query false`, but show their schema type in help. assembleBody
-	// uses the same request schema to encode the JSON value. The --body
-	// exclusivity note is appended here, for every flag regardless of type,
-	// rather than baked into each Description literal so the help text can't
-	// drift from the runtime check below.
+	// uses the same request schema to encode the JSON value. The merge note is
+	// appended here, for every flag regardless of type, rather than baked into
+	// each Description literal so the help text can't drift from the runtime
+	// behavior below.
 	//
 	// FlagName is the canonical kebab-case spelling. Registration goes through
 	// the flag set's normalization function (installed in buildCommand), so
@@ -306,14 +356,22 @@ func applyBodyShorthand(cmd *cobra.Command, op *operationInfo, sh *BodyShorthand
 		if err != nil {
 			fieldType = "string"
 		}
-		cmd.Flags().Var(&shorthandFlagValue{value: f.Default, typeName: fieldType}, f.FlagName, flagUsage(f.Description+bodyExclusiveSuffix))
+		usage := f.Description
+		switch f.Input {
+		case inputText:
+			usage += "; @path reads it from a file, @- from stdin"
+		case inputJSON:
+			fieldType = "json"
+			usage += ", as JSON; @path reads it from a file, @- from stdin"
+		}
+		cmd.Flags().Var(&shorthandFlagValue{value: f.Default, typeName: fieldType}, f.FlagName, flagUsage(usage+bodyMergeSuffix))
 	}
 
 	// Say the same thing from the other side: --body's own description on a
-	// shorthand-bearing command warns that promoted flags can't be mixed in.
+	// shorthand-bearing command says promoted flags are merged on top.
 	if len(sh.Flags) > 0 {
 		if bodyFlag := cmd.Flags().Lookup("body"); bodyFlag != nil {
-			bodyFlag.Usage += "; cannot be combined with this command's promoted field flags — put those fields in the JSON instead"
+			bodyFlag.Usage += "; this command's promoted field flags are merged into it and win over the same field"
 		}
 	}
 
@@ -326,16 +384,23 @@ func applyBodyShorthand(cmd *cobra.Command, op *operationInfo, sh *BodyShorthand
 		// Body mode goes by whether the flag was typed, not by its value: an
 		// explicitly empty --body is a typo, not an invitation to assemble one
 		// from shorthand input. The generated RunE reports it like every other
-		// command does.
+		// command does, as it does --body together with --json-body.
 		if bodyFlagUsed(cmd) {
-			var conflicting []string
-			for _, f := range sh.Flags {
-				if cmd.Flags().Changed(f.FlagName) {
-					conflicting = append(conflicting, "--"+f.FlagName)
-				}
+			if !shorthandFlagsUsed(cmd, sh) || (cmd.Flags().Changed("body") && cmd.Flags().Changed("json-body")) {
+				return originalRunE(cmd, args[:numPathParams])
 			}
-			if len(conflicting) > 0 {
-				return fmt.Errorf("%s cannot be combined with --body; include the field(s) in the JSON body instead", strings.Join(conflicting, ", "))
+			flagName := "body"
+			if cmd.Flags().Changed("json-body") {
+				flagName = "json-body"
+			}
+			raw, _ := cmd.Flags().GetString(flagName)
+			merged, err := mergeIntoBody(sh, cmd, op.BodySchema, raw, flagName)
+			if err != nil {
+				cmd.SilenceUsage = true
+				return err
+			}
+			if err := cmd.Flags().Set(flagName, string(merged)); err != nil {
+				return err
 			}
 			return originalRunE(cmd, args[:numPathParams])
 		}
@@ -343,6 +408,7 @@ func applyBodyShorthand(cmd *cobra.Command, op *operationInfo, sh *BodyShorthand
 		// Assemble body from shorthand args and promoted flags
 		body, err := assembleBody(sh, args, numPathParams, cmd, op.BodySchema)
 		if err != nil {
+			cmd.SilenceUsage = true
 			return err
 		}
 
@@ -393,6 +459,48 @@ func bodyFlagUsed(cmd *cobra.Command) bool {
 	return cmd.Flags().Changed("body") || cmd.Flags().Changed("json-body")
 }
 
+// shorthandFlagsUsed reports whether the caller typed any promoted flag.
+func shorthandFlagsUsed(cmd *cobra.Command, sh *BodyShorthand) bool {
+	for _, f := range sh.Flags {
+		if cmd.Flags().Changed(f.FlagName) {
+			return true
+		}
+	}
+	return false
+}
+
+// readsStdin reports whether a --body-style value reads stdin.
+func readsStdin(raw string) bool {
+	return raw == "-" || raw == "@-"
+}
+
+// mergeIntoBody parses the --body / --json-body value raw and sets every
+// promoted flag the caller gave on top of it, so a flag wins over the same
+// field in the JSON. The body must be a JSON object.
+func mergeIntoBody(sh *BodyShorthand, cmd *cobra.Command, bodySchema *base.SchemaProxy, raw, flagName string) ([]byte, error) {
+	if readsStdin(raw) {
+		for _, f := range sh.Flags {
+			if f.Input != "" && cmd.Flags().Changed(f.FlagName) && cmd.Flags().Lookup(f.FlagName).Value.String() == "@-" {
+				return nil, fmt.Errorf("--%s and --%s both read stdin; read one of them from a file instead", flagName, f.FlagName)
+			}
+		}
+	}
+	data, err := resolveBody(raw, flagName)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var body map[string]interface{}
+	if err := dec.Decode(&body); err != nil || body == nil {
+		return nil, fmt.Errorf("--%s must be a JSON object to merge promoted field flags into it", flagName)
+	}
+	if err := applyPromotedFlags(body, sh, cmd, bodySchema, true); err != nil {
+		return nil, err
+	}
+	return encodeBody(body)
+}
+
 // assembleBody builds a JSON body from shorthand positional args and promoted flags.
 func assembleBody(sh *BodyShorthand, args []string, pathParamCount int, cmd *cobra.Command, bodySchema *base.SchemaProxy) ([]byte, error) {
 	body := map[string]interface{}{}
@@ -421,31 +529,167 @@ func assembleBody(sh *BodyShorthand, args []string, pathParamCount int, cmd *cob
 		}
 	}
 
+	if err := applyPromotedFlags(body, sh, cmd, bodySchema, false); err != nil {
+		return nil, err
+	}
+	return encodeBody(body)
+}
+
+// applyPromotedFlags sets each promoted flag with a non-empty value on body,
+// at its (possibly dotted) FieldPath. When onlyChanged is true (merging into
+// --body), untouched flags are skipped so a flag's default cannot overwrite a
+// field supplied in the JSON body.
+func applyPromotedFlags(body map[string]interface{}, sh *BodyShorthand, cmd *cobra.Command, bodySchema *base.SchemaProxy, onlyChanged bool) error {
+	// Stdin can be read once: refuse a second reader before reading anything.
+	stdinFlag := ""
 	for _, fm := range sh.Flags {
+		if fm.Input == "" {
+			continue
+		}
 		flag := cmd.Flags().Lookup(fm.FlagName)
-		if flag == nil {
+		if flag == nil || (onlyChanged && !flag.Changed) {
 			continue
 		}
-		val := flag.Value.String()
-		if val == "" {
-			continue
-		}
-		fieldType, err := shorthandFieldType(bodySchema, fm.FieldPath)
-		if err != nil {
-			return nil, fmt.Errorf("invalid shorthand --%s: %w", fm.FlagName, err)
-		}
-		if fieldType == "boolean" {
-			parsed, err := strconv.ParseBool(val)
-			if err != nil {
-				return nil, fmt.Errorf("invalid --%s value %q: expected a boolean", fm.FlagName, val)
+		if flag.Value.String() == "@-" {
+			if stdinFlag != "" {
+				return fmt.Errorf("--%s and --%s both read stdin; read one of them from a file instead", stdinFlag, fm.FlagName)
 			}
-			body[fm.FieldPath] = parsed
-		} else {
-			body[fm.FieldPath] = val
+			stdinFlag = fm.FlagName
 		}
 	}
 
-	return json.Marshal(body)
+	for _, fm := range sh.Flags {
+		flag := cmd.Flags().Lookup(fm.FlagName)
+		if flag == nil || (onlyChanged && !flag.Changed) {
+			continue
+		}
+		val := flag.Value.String()
+		if val == "" && !flag.Changed {
+			continue
+		}
+
+		var v interface{}
+		switch fm.Input {
+		case inputText, inputJSON:
+			data, source, err := readFlagInput(fm.FlagName, val)
+			if err != nil {
+				return err
+			}
+			if fm.Input == inputText {
+				v = string(data)
+				break
+			}
+			if !json.Valid(data) {
+				if source == "" && looksLikePath(val) {
+					return fmt.Errorf("--%s looks like a file path, not JSON: %s\nread the file instead: --%s %s",
+						fm.FlagName, val, fm.FlagName, shellQuote("@"+val))
+				}
+				where := "--" + fm.FlagName
+				if source != "" {
+					where = source
+				}
+				return fmt.Errorf("--%s expects JSON; %s is not valid JSON: %s", fm.FlagName, where, jsonProblem(data))
+			}
+			dec := json.NewDecoder(bytes.NewReader(data))
+			dec.UseNumber()
+			if err := dec.Decode(&v); err != nil {
+				where := "--" + fm.FlagName
+				if source != "" {
+					where = source
+				}
+				return fmt.Errorf("--%s expects JSON; %s is not valid JSON: %s", fm.FlagName, where, jsonProblem(data))
+			}
+		default:
+			fieldType, err := shorthandFieldType(bodySchema, fm.FieldPath)
+			if err != nil {
+				return fmt.Errorf("invalid shorthand --%s: %w", fm.FlagName, err)
+			}
+			if fieldType == "boolean" {
+				parsed, err := strconv.ParseBool(val)
+				if err != nil {
+					return fmt.Errorf("invalid --%s value %q: expected a boolean", fm.FlagName, val)
+				}
+				v = parsed
+			} else {
+				v = val
+			}
+		}
+		if err := setFieldPath(body, fm.FieldPath, v); err != nil {
+			return fmt.Errorf("--%s: %w", fm.FlagName, err)
+		}
+	}
+	return nil
+}
+
+// readFlagInput returns a text/JSON promoted flag's content: the file named by
+// @path, stdin for @-, or the value itself. source describes where the bytes
+// came from, or is empty for the literal value.
+func readFlagInput(flagName, val string) ([]byte, string, error) {
+	if !strings.HasPrefix(val, "@") {
+		return []byte(val), "", nil
+	}
+	path := strings.TrimPrefix(val, "@")
+	var (
+		data   []byte
+		source string
+		err    error
+	)
+	switch {
+	case path == "-":
+		source = "stdin"
+		data, err = readStdin()
+		if err != nil {
+			return nil, "", fmt.Errorf("--%s: reading stdin: %w", flagName, err)
+		}
+	case strings.TrimSpace(path) == "":
+		return nil, "", fmt.Errorf("--%s: no file path after \"@\"; use --%s @path/to/file", flagName, flagName)
+	default:
+		path = expandHome(path)
+		source = "file " + path
+		data, err = readBodyFile(path)
+		if err != nil {
+			return nil, "", fmt.Errorf("--%s: %w", flagName, err)
+		}
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil, "", fmt.Errorf("--%s: nothing read from %s", flagName, source)
+	}
+	return data, source, nil
+}
+
+// setFieldPath sets v at a dotted path in body, creating intermediate objects.
+func setFieldPath(body map[string]interface{}, path string, v interface{}) error {
+	segs := strings.Split(path, ".")
+	cur := body
+	for i, seg := range segs[:len(segs)-1] {
+		next, ok := cur[seg]
+		if !ok || next == nil {
+			m := map[string]interface{}{}
+			cur[seg] = m
+			cur = m
+			continue
+		}
+		m, ok := next.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("cannot set %q: %q in the body is not an object", path, strings.Join(segs[:i+1], "."))
+		}
+		cur = m
+	}
+	cur[segs[len(segs)-1]] = v
+	return nil
+}
+
+// encodeBody serializes an assembled body. HTML escaping is off so markup in
+// a field (an app's HTML) isn't inflated with \u003c-style escapes, which
+// would count against the server's size caps.
+func encodeBody(body map[string]interface{}) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(body); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // shorthandFieldType resolves a promoted flag against the operation's request
