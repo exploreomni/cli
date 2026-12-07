@@ -275,12 +275,15 @@ func FetchResume(ctx context.Context, c *Client, id string) (*Resumed, error) {
 		}
 	}
 	if r.LastJob != "" {
-		// Best effort: an old job's status or result may be gone.
+		// Best effort: an old job's status or result may be gone, and only a
+		// job that completed has a result.
 		if st, err := c.Status(ctx, r.LastJob); err == nil {
 			r.Status = st
-		}
-		if res, err := c.Result(ctx, r.LastJob); err == nil {
-			r.Result = res
+			if st.State == StateComplete {
+				if res, err := c.Result(ctx, r.LastJob); err == nil {
+					r.Result = res
+				}
+			}
 		}
 	}
 	return r, nil

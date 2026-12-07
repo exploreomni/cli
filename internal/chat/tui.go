@@ -175,7 +175,7 @@ func (m *tui) styleInput() {
 }
 
 func (m *tui) Init() tea.Cmd {
-	cmds := []tea.Cmd{textarea.Blink, m.spin.Tick, tea.RequestBackgroundColor, m.fetchModelName()}
+	cmds := []tea.Cmd{textarea.Blink, tea.RequestBackgroundColor, m.fetchModelName()}
 	switch {
 	case m.resumeID != "":
 		m.loading = "resuming conversation"
@@ -183,6 +183,9 @@ func (m *tui) Init() tea.Cmd {
 	case m.resumePick:
 		m.loading = "loading conversations"
 		cmds = append(cmds, m.fetchConversations(""))
+	}
+	if m.busy() {
+		cmds = append(cmds, m.spin.Tick)
 	}
 	return tea.Batch(cmds...)
 }
@@ -234,12 +237,9 @@ func (m *tui) fetchModelName() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		models, err := m.client.Models(m.ctx)
-		if err != nil {
-			return modelNameMsg{id: id} // the ID is shown in its place
-		}
-		model, _ := MatchModel(models, id)
-		return modelNameMsg{id: id, name: model.Name}
+		// On an error the ID is shown in the name's place.
+		name, _ := m.client.ModelName(m.ctx, id)
+		return modelNameMsg{id: id, name: name}
 	}
 }
 
@@ -257,7 +257,19 @@ func (m *tui) fetchResume(id string) tea.Cmd {
 	}
 }
 
+// Update handles a message. The spinner ticks only while something is in
+// flight: it is started here when the chat becomes busy and stops re-arming
+// once it is idle, so an idle chat does not redraw.
 func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	wasBusy := m.busy()
+	_, cmd := m.update(msg)
+	if !wasBusy && m.busy() {
+		cmd = tea.Batch(cmd, m.spin.Tick)
+	}
+	return m, cmd
+}
+
+func (m *tui) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -282,6 +294,9 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.key(msg)
 	case spinner.TickMsg:
+		if !m.busy() {
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd

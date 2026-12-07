@@ -36,6 +36,11 @@ type fakeAPI struct {
 	cancelled []string
 	tokens    []string
 	pageSizes []string // pageSize of each conversations list request
+	// modelQueries is the query string of each models request.
+	modelQueries []string
+	// ignoreModelFilter answers a modelId lookup with the unfiltered list.
+	ignoreModelFilter bool
+	resultHit         int
 }
 
 func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +86,7 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(st)
 	case r.Method == "GET" && r.URL.Path == "/api/v1/ai/jobs/job-1/result":
+		f.resultHit++
 		reply(map[string]any{
 			"message":     "There were **42** orders.",
 			"topic":       "Orders",
@@ -107,8 +113,17 @@ func (f *fakeAPI) handler(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"role": "assistant", "text": "There were **42** orders.", "jobId": "job-1", "omniChatUrl": "https://example.omniapp.co/chat/conv-1"},
 		}})
 	case r.Method == "GET" && r.URL.Path == "/api/v1/models":
-		if r.URL.Query().Get("explorable") != "true" {
-			f.t.Errorf("models list without explorable=true: %s", r.URL.RawQuery)
+		f.modelQueries = append(f.modelQueries, r.URL.RawQuery)
+		if id := r.URL.Query().Get("modelId"); id != "" && !f.ignoreModelFilter {
+			records := []any{}
+			if id == "model-1" {
+				records = append(records, map[string]any{"id": "model-1", "name": "Sales", "deletedAt": nil})
+			}
+			reply(map[string]any{"records": records, "pageInfo": map[string]any{"hasNextPage": false, "nextCursor": nil}})
+			return
+		}
+		if q := r.URL.Query(); q.Get("modelId") == "" && (q.Get("explorable") != "true" || q.Get("pageSize") != "100") {
+			f.t.Errorf("models list without explorable=true and pageSize=100: %s", r.URL.RawQuery)
 		}
 		if r.URL.Query().Get("cursor") == "" {
 			reply(map[string]any{
@@ -180,6 +195,40 @@ func TestClientModelsFollowsPagesAndSkipsDeleted(t *testing.T) {
 	}
 	if got := models[1].Label(); got != "(unnamed)" {
 		t.Errorf("unnamed model label = %q", got)
+	}
+}
+
+func TestClientModelNameAsksForOneModel(t *testing.T) {
+	f, c := newFake(t)
+	name, err := c.ModelName(context.Background(), "model-1")
+	if err != nil || name != "Sales" {
+		t.Fatalf("ModelName = %q, %v; want Sales", name, err)
+	}
+	if len(f.modelQueries) != 1 || f.modelQueries[0] != "modelId=model-1" {
+		t.Errorf("requests = %q, want one filtered by modelId", f.modelQueries)
+	}
+
+	// A reply that does not hold the model is not trusted for its name: the
+	// listing is searched.
+	f.ignoreModelFilter = true
+	if name, err := c.ModelName(context.Background(), "model-1"); err != nil || name != "Sales" {
+		t.Errorf("ModelName with the filter ignored = %q, %v; want Sales", name, err)
+	}
+	if name, err := c.ModelName(context.Background(), "model-unknown"); err != nil || name != "" {
+		t.Errorf("ModelName of an unknown model = %q, %v; want no name", name, err)
+	}
+}
+
+func TestFetchResumeReadsTheResultOfACompletedJobOnly(t *testing.T) {
+	f, c := newFake(t)
+	r, err := FetchResume(context.Background(), c, "conv-1")
+	if err != nil || r.Status == nil || r.Result == nil || f.resultHit != 1 {
+		t.Fatalf("completed job: err %v, status %v, result %v, %d result requests", err, r.Status != nil, r.Result != nil, f.resultHit)
+	}
+	f.final = StateFailed
+	r, err = FetchResume(context.Background(), c, "conv-1")
+	if err != nil || r.Status == nil || r.Result != nil || f.resultHit != 1 {
+		t.Errorf("failed job: err %v, status %v, result %v, %d result requests; want the status and no further result request", err, r.Status != nil, r.Result != nil, f.resultHit)
 	}
 }
 

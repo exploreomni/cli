@@ -61,6 +61,16 @@ func (h *harness) run(cmd tea.Cmd) {
 	}
 }
 
+// request runs the command returned for an input that started a request and
+// returns the request's message, leaving out the spinner tick started with it.
+func request(cmd tea.Cmd) tea.Msg {
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		return batch[0]()
+	}
+	return msg
+}
+
 func (h *harness) typeLine(text string) {
 	h.t.Helper()
 	h.send(typed(text))
@@ -122,8 +132,8 @@ func TestTUIProgressAndCancel(t *testing.T) {
 	h.send(typed("slow question"))
 	_, cmd := h.m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	h.wantScreen("sending", "esc to cancel")
-	_, cmd = h.m.Update(cmd())   // submitted
-	_, poll := h.m.Update(cmd()) // first status: executing
+	_, cmd = h.m.Update(request(cmd)) // submitted
+	_, poll := h.m.Update(cmd())      // first status: executing
 	h.wantScreen("Running query", "esc to cancel")
 
 	// Input typed while a job runs is kept, not sent.
@@ -425,6 +435,26 @@ func TestTUIResolvesModelName(t *testing.T) {
 	h2.wantScreen(" 01234567 ─")
 }
 
+func TestTUISpinnerTicksOnlyWhileBusy(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	h := newHarness(t, c, s)
+	if _, cmd := h.m.Update(h.m.spin.Tick()); cmd != nil {
+		t.Error("an idle chat re-armed the spinner tick")
+	}
+	h.m.loading = "loading models"
+	if _, cmd := h.m.Update(h.m.spin.Tick()); cmd == nil {
+		t.Error("a busy chat stopped the spinner tick")
+	}
+	h.m.loading = ""
+	// Becoming busy starts the tick again.
+	h.send(typed("/model"))
+	if _, cmd := h.m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil || !h.m.busy() {
+		t.Errorf("starting a request: busy %v, command nil %v", h.m.busy(), cmd == nil)
+	}
+}
+
 func TestTUIRidesOutFailedPolls(t *testing.T) {
 	f, c := newFake(t)
 	f.polls, f.statusErrs, f.statusErrCode = 1, 3, 503
@@ -435,7 +465,7 @@ func TestTUIRidesOutFailedPolls(t *testing.T) {
 	// Stop at the first failed poll to see what the status line says.
 	h.send(typed("q"))
 	_, cmd := h.m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	_, cmd = h.m.Update(cmd()) // submitted
+	_, cmd = h.m.Update(request(cmd)) // submitted
 	_, retry := h.m.Update(cmd())
 	h.wantScreen(retrying, "esc to cancel")
 	h.run(retry)

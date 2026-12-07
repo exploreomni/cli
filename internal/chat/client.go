@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -285,15 +286,42 @@ func (c *Client) Conversation(ctx context.Context, id string) (*Conversation, er
 	return &out, nil
 }
 
-// maxModelPages bounds how many pages of models a listing follows.
-const maxModelPages = 20
+// A listing of models asks for the largest page the API serves and follows at
+// most maxModelPages of them.
+const (
+	modelPageSize = 100
+	maxModelPages = 20
+)
+
+// ModelName looks up one model's name by its ID. It returns "" when the model
+// is not among the explorable ones or has no name.
+func (c *Client) ModelName(ctx context.Context, id string) (string, error) {
+	var out struct {
+		Records []Model `json:"records"`
+	}
+	q := url.Values{"modelId": {id}}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/models?"+q.Encode(), nil, &out); err != nil {
+		return "", err
+	}
+	for _, m := range out.Records {
+		if m.ID == id {
+			return m.Name, nil
+		}
+	}
+	models, err := c.Models(ctx)
+	if err != nil {
+		return "", err
+	}
+	m, _ := MatchModel(models, id)
+	return m.Name, nil
+}
 
 // Models lists the models that can be explored directly, deleted ones left out.
 func (c *Client) Models(ctx context.Context) ([]Model, error) {
 	var models []Model
 	cursor := ""
 	for page := 0; page < maxModelPages; page++ {
-		q := url.Values{"explorable": {"true"}}
+		q := url.Values{"explorable": {"true"}, "pageSize": {strconv.Itoa(modelPageSize)}}
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
