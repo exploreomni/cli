@@ -15,8 +15,8 @@ import (
 )
 
 // Help lists the commands a chat understands.
-const Help = `/help                 this list
-(attach files)        drop or paste an image or PDF path into a message (up to 5, 12 MB total)
+var Help = fmt.Sprintf(`/help                 this list
+(attach files)        drop or paste an image or PDF path into a message (up to %d, %d MB total)
 /new  (/clear)        start a new conversation (keeps model, topic, branch)
 /resume [n|id]        pick a recent conversation, or resume one by number or id
 /history              reprint the current conversation
@@ -33,7 +33,7 @@ const Help = `/help                 this list
 /cancel               cancel the running job
 /exit                 leave
 Anything else is sent to Omni AI. End a line with \ to continue on the next line.
-A leading /name that is not a command above is sent as a saved Omni skill.`
+A leading /name that is not a command above is sent as a saved Omni skill.`, MaxAttachments, maxAttachMB)
 
 // Action is what a slash command asks the front end to do beyond showing the
 // command's output.
@@ -52,6 +52,8 @@ const (
 	ActCancel
 	// ActHistory shows the conversation again.
 	ActHistory
+	// ActNew clears what is shown: a new conversation has started.
+	ActNew
 )
 
 // Outcome is the result of running a slash command.
@@ -356,7 +358,9 @@ func (s *Session) Command(line string) (Outcome, bool) {
 		return show(Help), true
 	case "/new", "/clear":
 		s.reset()
-		return note("new conversation"), true
+		out := note("new conversation")
+		out.Action = ActNew
+		return out, true
 	case "/resume":
 		return Outcome{Action: ActResume, Arg: arg}, true
 	case "/history":

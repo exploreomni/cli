@@ -51,9 +51,6 @@ type Lines struct {
 	// answer is written as the markdown it arrived as.
 	Styled bool
 	Width  int
-	// Prompt is written before each line is read, when set.
-	Prompt string
-
 	in     *bufio.Reader
 	failed bool
 }
@@ -92,13 +89,6 @@ func (l *Lines) Resume(ctx context.Context, id string) bool {
 func (l *Lines) read() (string, bool) {
 	var parts []string
 	for {
-		if l.Prompt != "" {
-			prompt := l.Prompt
-			if len(parts) > 0 {
-				prompt = strings.Repeat(" ", len(prompt))
-			}
-			fmt.Fprint(l.Out, prompt)
-		}
 		line, err := l.in.ReadString('\n')
 		line = strings.TrimRight(line, "\r\n")
 		if cont, more := strings.CutSuffix(line, `\`); more && err == nil {

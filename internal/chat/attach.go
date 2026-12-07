@@ -12,9 +12,11 @@ import (
 const (
 	// MaxAttachments is how many files one message can carry.
 	MaxAttachments = 5
-	// maxAttachBytes is the raw size all of a message's files can add up to.
-	// The API caps base64 content at 16,000,000 bytes, about 12 MB raw.
-	maxAttachBytes = 12_000_000
+	// maxAttachMB is the raw size, in megabytes, all of a message's files can
+	// add up to. The API caps base64 content at 16,000,000 bytes, about 12 MB
+	// raw.
+	maxAttachMB    = 12
+	maxAttachBytes = maxAttachMB * 1_000_000
 )
 
 // attachTypes maps the file extensions that can be attached to their media types.
@@ -79,7 +81,7 @@ func LoadAttachments(paths []string) ([]Attachment, []string, error) {
 			return nil, nil, err
 		}
 		if total += info.Size(); total > maxAttachBytes {
-			return nil, nil, fmt.Errorf("attachments are over 12 MB in total, the most the API accepts")
+			return nil, nil, fmt.Errorf("attachments are over %d MB in total, the most the API accepts", maxAttachMB)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {

@@ -154,9 +154,9 @@ func TestChatCmd_ModelByNameAndUnknownModel(t *testing.T) {
 	// anything, and don't remember it.
 	gotModel = ""
 	root, _, _ = newChatRoot("how many?\n")
-	root.SetArgs([]string{"chat", "-m", "Omni Internal"})
+	root.SetArgs([]string{"chat", "-m", "Acme Internal"})
 	err := root.Execute()
-	if err == nil || !strings.Contains(err.Error(), `no explorable model with the ID or name "Omni Internal"`) || !strings.Contains(err.Error(), "--profile") {
+	if err == nil || !strings.Contains(err.Error(), `no explorable model with the ID or name "Acme Internal"`) || !strings.Contains(err.Error(), "--profile") {
 		t.Fatalf("chat -m <not a model> = %v, want an error pointing at --profile", err)
 	}
 	if gotModel != "" {

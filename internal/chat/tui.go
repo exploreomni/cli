@@ -501,15 +501,15 @@ func (m *tui) enter() tea.Cmd {
 	m.setInput("")
 	if strings.HasPrefix(line, "/") {
 		if out, ok := m.session.Command(line); ok {
-			return m.run(line, out)
+			return m.run(out)
 		}
 	}
 	return m.ask(line)
 }
 
 // run applies a slash command's outcome.
-func (m *tui) run(line string, out Outcome) tea.Cmd {
-	if cmd, _, _ := strings.Cut(line, " "); cmd == "/new" || cmd == "/clear" {
+func (m *tui) run(out Outcome) tea.Cmd {
+	if out.Action == ActNew {
 		m.blocks = nil
 	}
 	m.add(out.Blocks...)

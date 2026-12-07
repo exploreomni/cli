@@ -330,7 +330,7 @@ func TestTUIInputEditing(t *testing.T) {
 
 func TestTUILayoutFitsWindow(t *testing.T) {
 	_, c := newFake(t)
-	s := NewSession("Omni Internal", nil)
+	s := NewSession("Acme Internal", nil)
 	s.Scope = Scope{Model: "model-1", ModelName: "Omni Snowflake", Topic: "Orders and fulfilment", Branch: "feature-branch"}
 	h := newHarness(t, c, s)
 	for i := 0; i < 40; i++ {
@@ -363,12 +363,12 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 	if band[2] != strings.Repeat("─", 90) {
 		t.Errorf("rule below the input = %q", band[2])
 	}
-	if !strings.HasPrefix(band[3], "  Omni Internal") || band[4] != "" {
+	if !strings.HasPrefix(band[3], "  Acme Internal") || band[4] != "" {
 		t.Errorf("footer = %q, row under it = %q; want the footer with a blank row beneath", band[3], band[4])
 	}
 	// A short window has no row to spare for the padding.
 	h.send(tea.WindowSizeMsg{Width: 90, Height: 10})
-	if short := strings.Split(ansi.Strip(h.screen()), "\n"); !strings.HasPrefix(short[len(short)-1], "  Omni Internal") {
+	if short := strings.Split(ansi.Strip(h.screen()), "\n"); !strings.HasPrefix(short[len(short)-1], "  Acme Internal") {
 		t.Errorf("last row of a 10-row window = %q, want the footer", short[len(short)-1])
 	}
 
@@ -377,7 +377,7 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 		lines := strings.Split(ansi.Strip(h.screen()), "\n")
 		return lines[len(lines)-2]
 	}
-	const scope = "  Omni Internal · topic: Orders and fulfilment · branch: feature-branch · "
+	const scope = "  Acme Internal · topic: Orders and fulfilment · branch: feature-branch · "
 	s.Conv, s.ConvURL = "2ade1645-2428-4786-917d-475a9aa4133f", "https://omni.example/chat/2ade1645-2428-4786-917d-475a9aa4133f"
 	// Wide: the whole ID, and the hint at the right edge.
 	if got := footer(140); !strings.HasPrefix(got, scope+s.Conv+" ") || !strings.HasSuffix(got, "/help · ctrl+d quit") || lipgloss.Width(got) != 140 {
@@ -390,7 +390,7 @@ func TestTUILayoutFitsWindow(t *testing.T) {
 	if got := footer(90); got != scope+"2ade1645" {
 		t.Errorf("footer at 90 = %q", got)
 	}
-	if got := footer(50); got != "  Omni Internal · topic: Orders and fulfilment" {
+	if got := footer(50); got != "  Acme Internal · topic: Orders and fulfilment" {
 		t.Errorf("footer at 50 = %q", got)
 	}
 	// The link wraps the ID however much of it is shown.
