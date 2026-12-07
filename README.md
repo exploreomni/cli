@@ -227,7 +227,7 @@ Commands inside the chat. Typing `/` lists them above the input and each further
 | `/export [path]` | Write the conversation as markdown |
 | `/status`, `/cancel`, `/help`, `/exit` | Show the current scope, cancel the job, list commands, leave |
 
-Any other `/name` is sent to Omni as a saved skill. To attach an image or PDF, drop the file onto the terminal or paste its path into a message (up to 5 files, 12 MB in total).
+Any other `/name` is sent to Omni as a saved skill. While the command list is open, `Enter` runs the highlighted command, so a skill whose name begins a command (`/op` and `/open`) needs `Esc` before `Enter`; a name no command starts with opens no list. `/clear` and `/quit` work as other names for `/new` and `/exit`. To attach an image or PDF, drop the file onto the terminal or paste its path into a message (up to 5 files, 12 MB in total).
 
 When input or output is piped, the chat reads one message per line and prints each answer as it arrives. Stdout carries only answers and the output of commands such as `/csv`; progress, notes and errors go to stderr. It exits non-zero if a question went unanswered:
 
