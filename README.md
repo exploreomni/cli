@@ -212,7 +212,7 @@ The line under the input names the profile, topic and branch, then the conversat
 
 The chat takes the mouse so the wheel scrolls the conversation. To select text, hold your terminal's modifier key while dragging (often Option on macOS and Shift elsewhere); `/copy` puts a whole answer on the clipboard.
 
-Commands inside the chat:
+Commands inside the chat. Typing `/` lists them above the input and each further letter narrows the list: `Up` and `Down` move through it, `Tab` writes the highlighted command into the input, `Enter` runs it, and `Esc` closes the list.
 
 | Command | Action |
 |---------|--------|

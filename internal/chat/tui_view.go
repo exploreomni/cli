@@ -32,14 +32,14 @@ func (m *tui) screen() string {
 	if m.picker != nil {
 		return m.picker.view()
 	}
-	rows := []string{
-		m.view.View(),
-		m.statusLine(),
+	rows := []string{m.view.View(), m.statusLine()}
+	rows = append(rows, m.menuView()...)
+	rows = append(rows,
 		m.modelRule(),
 		m.input.View(),
 		output.Dim(strings.Repeat("─", m.width)),
 		m.footer(),
-	}
+	)
 	rows = append(rows, make([]string, m.bottomPad())...)
 	return strings.Join(rows, "\n")
 }

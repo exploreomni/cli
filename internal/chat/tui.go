@@ -114,6 +114,14 @@ type tui struct {
 	histPos int
 	draft   string
 
+	// The command menu: menuRows is the height the layout was last made for,
+	// menuSel the highlighted command, menuFor the input it was last matched
+	// against, and menuClosed the input it was dismissed on.
+	menuRows   int
+	menuSel    int
+	menuFor    string
+	menuClosed string
+
 	// resumeID and resumePick ask for a conversation to be resumed at start.
 	resumeID   string
 	resumePick bool
@@ -502,6 +510,9 @@ func (m *tui) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // key handles a key press while no picker is open.
 func (m *tui) key(msg tea.KeyPressMsg) tea.Cmd {
+	if cmd, ok := m.menuKey(msg); ok {
+		return cmd
+	}
 	switch msg.String() {
 	case "ctrl+d":
 		return tea.Quit
@@ -683,6 +694,12 @@ func (m *tui) remember(line string) {
 // recall steps through past inputs, keeping what was being typed as the
 // newest entry.
 func (m *tui) recall(older bool) {
+	// A recalled command is shown as it was sent, without the menu, so Up
+	// and Down keep walking the history.
+	defer func() {
+		m.menuClosed = m.input.Value()
+		m.fitInput()
+	}()
 	switch {
 	case older && m.histPos > 0:
 		if m.histPos == len(m.history) {
@@ -708,7 +725,13 @@ func (m *tui) setInput(value string) {
 // fitInput gives the conversation the rows the input box, which sizes
 // itself to its content, isn't using.
 func (m *tui) fitInput() {
-	if m.input.Height() != m.inputRows {
+	if value := m.input.Value(); m.menuFor != value {
+		m.menuFor, m.menuSel = value, 0
+		if value != m.menuClosed {
+			m.menuClosed = ""
+		}
+	}
+	if m.input.Height() != m.inputRows || m.menuHeight() != m.menuRows {
 		m.layout()
 	}
 }
@@ -719,11 +742,13 @@ func (m *tui) layout() {
 		return
 	}
 	m.input.SetWidth(m.width)
-	// Below the transcript: the status line, a rule either side of the input,
-	// the footer, and the padding under it.
+	// Below the transcript: the status line, the command menu when it is
+	// open, a rule either side of the input, the footer, and the padding
+	// under it.
 	m.view.SetWidth(m.width)
 	m.inputRows = m.input.Height()
-	m.view.SetHeight(max(m.height-m.inputRows-4-m.bottomPad(), 1))
+	m.menuRows = m.menuHeight()
+	m.view.SetHeight(max(m.height-m.inputRows-m.menuRows-4-m.bottomPad(), 1))
 	if m.picker != nil {
 		m.picker.resize(m.width, m.height)
 	}

@@ -14,26 +14,44 @@ import (
 	"github.com/atotto/clipboard"
 )
 
+// Command describes one slash command: its name, how it is written with its
+// arguments, and what it does.
+type Command struct {
+	Name, Usage, Desc string
+}
+
+// Commands are the chat's slash commands, in the order they are listed.
+var Commands = []Command{
+	{"/help", "/help", "this list"},
+	{"/new", "/new  (/clear)", "start a new conversation (keeps model, topic, branch)"},
+	{"/resume", "/resume [n|id]", "pick a recent conversation, or resume one by number or id"},
+	{"/history", "/history", "reprint the current conversation"},
+	{"/copy", "/copy [n|sql|csv]", "copy the last answer (n = nth from last), its query or rows"},
+	{"/queries", "/queries", "show the queries the last answer ran"},
+	{"/csv", "/csv [path]", "print the last query's result rows, or write them to path"},
+	{"/open", "/open", "print the conversation's link in Omni"},
+	{"/model", "/model [n|id|name]", "pick an explorable model, or switch to one"},
+	{"/topic", "/topic [name]", "scope questions to a topic, or show it ('/topic -' clears)"},
+	{"/branch", "/branch [name|id]", "ask against a model branch, or show it ('/branch -' clears)"},
+	{"/export", "/export [path]", "write the conversation as markdown"},
+	{"/status", "/status", "show model, topic, branch, conversation, last job"},
+	{"/cancel", "/cancel", "cancel the running job"},
+	{"/exit", "/exit", "leave"},
+}
+
 // Help lists the commands a chat understands.
-var Help = fmt.Sprintf(`/help                 this list
-(attach files)        drop or paste an image or PDF path into a message (up to %d, %d MB total)
-/new  (/clear)        start a new conversation (keeps model, topic, branch)
-/resume [n|id]        pick a recent conversation, or resume one by number or id
-/history              reprint the current conversation
-/copy [n]             copy the last answer to the clipboard (/copy 2 = second to last)
-/copy sql|csv         copy the last query as JSON, or its result rows as CSV
-/queries              show the queries the last answer ran
-/csv [path]           print the last query's result rows, or write them to path
-/open                 print the conversation's link in Omni
-/model [n|id|name]    pick an explorable model, or switch to one
-/topic [name]         scope questions to a topic, or show it ('/topic -' clears)
-/branch [name]        run against a model branch, or show it ('/branch -' clears)
-/export [path]        write the conversation as markdown
-/status               show model, topic, branch, conversation, last job
-/cancel               cancel the running job
-/exit                 leave
-Anything else is sent to Omni AI. End a line with \ to continue on the next line.
-A leading /name that is not a command above is sent as a saved Omni skill.`, MaxAttachments, maxAttachMB)
+var Help = helpText()
+
+func helpText() string {
+	var b strings.Builder
+	for _, c := range Commands {
+		fmt.Fprintf(&b, "%-22s%s\n", c.Usage, c.Desc)
+	}
+	fmt.Fprintf(&b, "%-22sdrop or paste an image or PDF path into a message (up to %d, %d MB total)\n", "(attach files)", MaxAttachments, maxAttachMB)
+	b.WriteString("Anything else is sent to Omni AI. End a line with \\ to continue on the next line.\n")
+	b.WriteString("A leading /name that is not a command above is sent as a saved Omni skill.")
+	return b.String()
+}
 
 // Action is what a slash command asks the front end to do beyond showing the
 // command's output.

@@ -692,3 +692,87 @@ func TestTUIBranchIsChecked(t *testing.T) {
 	}
 	h.wantScreen("branch: fix-joins (b-1)")
 }
+
+func TestTUICommandMenu(t *testing.T) {
+	_, c := newFake(t)
+	s := NewSession("", nil)
+	s.SetModel("model-1", "Sales")
+	h := newHarness(t, c, s)
+	key := func(code rune) { h.send(tea.KeyPressMsg{Code: code}) }
+
+	// "/" lists the commands, and the transcript gives up the rows.
+	full := h.m.view.Height()
+	h.send(typed("/"))
+	h.wantScreen("› /help", "/resume [n|id]", "pick a recent conversation")
+	if h.m.menuRows != menuMaxRows || h.m.view.Height() != full-menuMaxRows {
+		t.Errorf("menu rows %d, transcript %d of %d", h.m.menuRows, h.m.view.Height(), full)
+	}
+
+	// Typing narrows it; Tab writes the highlighted command into the input.
+	h.send(typed("to"))
+	h.wantScreen("› /topic [name]")
+	if strings.Contains(h.screen(), "/resume") {
+		t.Errorf("menu not narrowed:\n%s", h.screen())
+	}
+	key(tea.KeyTab)
+	if got := h.m.input.Value(); got != "/topic " || h.m.menuRows != 0 || h.m.view.Height() != full {
+		t.Errorf("after tab: input %q, menu rows %d", got, h.m.menuRows)
+	}
+
+	// Down moves the highlight and Enter runs that command.
+	h.m.setInput("")
+	h.send(typed("/s"))
+	h.wantScreen("› /status")
+	key(tea.KeyDown)
+	key(tea.KeyUp)
+	key(tea.KeyEnter)
+	h.wantScreen("model:        Sales")
+	if h.m.input.Value() != "" || h.m.menuRows != 0 {
+		t.Errorf("after enter: input %q, menu rows %d", h.m.input.Value(), h.m.menuRows)
+	}
+
+	// Esc closes the menu and leaves the input; typing on opens it again.
+	h.send(typed("/e"))
+	key(tea.KeyEscape)
+	if h.m.input.Value() != "/e" || h.m.menuRows != 0 {
+		t.Errorf("after esc: input %q, menu rows %d", h.m.input.Value(), h.m.menuRows)
+	}
+	h.send(typed("x"))
+	if h.m.menuRows != 2 {
+		t.Errorf("menu rows after typing on = %d, want 2 (/export, /exit)", h.m.menuRows)
+	}
+
+	// A name no command starts with has no menu and is sent to Omni.
+	h.m.setInput("")
+	h.send(typed("/tse-review"))
+	if h.m.menuRows != 0 {
+		t.Errorf("menu open for a skill name")
+	}
+
+	// A recalled command does not open the menu, so Up keeps walking back.
+	h.m.setInput("")
+	key(tea.KeyUp)
+	if h.m.input.Value() != "/status" || h.m.menuRows != 0 {
+		t.Errorf("recall: input %q, menu rows %d", h.m.input.Value(), h.m.menuRows)
+	}
+
+	// A window too short for it shows no menu.
+	h.m.setInput("")
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 8})
+	h.send(typed("/"))
+	if h.m.menuRows != 0 {
+		t.Errorf("menu rows in a short window = %d", h.m.menuRows)
+	}
+}
+
+func TestHelpListsEveryCommand(t *testing.T) {
+	s := NewSession("", nil)
+	for _, c := range Commands {
+		if !strings.Contains(Help, c.Usage) {
+			t.Errorf("help is missing %s", c.Usage)
+		}
+		if _, ok := s.Command(c.Name); !ok {
+			t.Errorf("%s is listed but is not a command", c.Name)
+		}
+	}
+}
