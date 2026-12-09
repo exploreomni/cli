@@ -141,6 +141,7 @@ Multipart body fields are generated as flags; binary fields take file paths.
   ai            AI-powered query generation, jobs, doc search
   ai-eval       AI eval prompt set management
   apps          App runtime reference (window.omni), app downloads
+  bi-imports    Import dashboards and models from another BI tool (unstable)
   connections   Manage database connections
   content       List content across the org
   dashboards    Download dashboards, manage filters

@@ -138,16 +138,25 @@ func TestCommandNameSpecRenames(t *testing.T) {
 	}
 }
 
-// TestOssieCommandsLiveUnderModels pins the Ossie commands to the models
-// group. The endpoints are served under /api/unstable today and carry the
-// Unstable tag second. The group comes from an operation's first tag and the
+// TestPinnedCommandNames pins the Ossie commands to the models group and the
+// BI import commands to bi-imports. The endpoints are served under
+// /api/unstable today and carry the Unstable tag second. The group comes from an operation's first tag and the
 // name from its operationId, never from the path, so the commands keep their
 // names when the endpoints move to a stable path. This test fails if a spec
 // sync would rename or move them.
-func TestOssieCommandsLiveUnderModels(t *testing.T) {
+func TestPinnedCommandNames(t *testing.T) {
 	want := map[string]string{
 		"modelsOssieExport": "models/ossie-export",
 		"modelsOssieImport": "models/ossie-import",
+		// The BI import commands are documented by name in the omni-bi-import
+		// agent skill.
+		"biImportsCreate":       "bi-imports/create",
+		"biImportsList":         "bi-imports/list",
+		"biImportsStatus":       "bi-imports/status",
+		"biImportsMapping":      "bi-imports/mapping",
+		"biImportsStart":        "bi-imports/start",
+		"biImportsStartContent": "bi-imports/start-content",
+		"biImportsDecide":       "bi-imports/decide",
 	}
 	got := map[string]string{}
 	for _, sop := range parseSpecOperations(t, loadSpec(t)) {
