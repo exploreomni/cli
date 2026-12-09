@@ -127,18 +127,19 @@ func (f SchemaFlags) Renamed() bool {
 // --schema-depth, and -2, -3… if those are taken too) which its help text and
 // the document's schemaFlags both name, so discovery is never unavailable.
 func RegisterSchemaFlag(cmd *cobra.Command, emit func(*cobra.Command, SchemaFlags) error) SchemaFlags {
-	return registerSchemaFlag(cmd, false, emit)
+	return registerSchemaFlag(cmd, nil, emit)
 }
 
-func registerSchemaFlag(cmd *cobra.Command, supportsContentSchema bool, emit func(*cobra.Command, SchemaFlags) error) SchemaFlags {
+func registerSchemaFlag(cmd *cobra.Command, contentNames []string, emit func(*cobra.Command, SchemaFlags) error) SchemaFlags {
 	names := SchemaFlags{
 		Schema: freeFlagName(cmd, "schema", "schema-doc"),
 		Field:  freeFlagName(cmd, "field", "schema-field"),
 		Depth:  freeFlagName(cmd, "depth", "schema-depth"),
 	}
-	if supportsContentSchema {
+	if len(contentNames) > 0 {
 		names.ContentSchema = freeFlagName(cmd, "content-schema", "schema-content-schema")
-		cmd.Flags().String(names.ContentSchema, "", renameNote(fmt.Sprintf("with --%s: inspect a component listed in contentSchemas; --%s drills into its decoded content", names.Schema, names.Field), "content-schema", names.ContentSchema))
+		usage := fmt.Sprintf("with --%s: inspect decoded content by name (%s). Use --%s to select a field", names.Schema, strings.Join(contentNames, ", "), names.Field)
+		cmd.Flags().String(names.ContentSchema, "", renameNote(usage, "content-schema", names.ContentSchema))
 	}
 	if cmd.Annotations == nil {
 		cmd.Annotations = make(map[string]string)
@@ -169,7 +170,7 @@ func registerSchemaFlag(cmd *cobra.Command, supportsContentSchema bool, emit fun
 		if schemaRequested(c, names.Schema) {
 			return nil
 		}
-		if supportsContentSchema && c.Flags().Changed(names.ContentSchema) {
+		if names.ContentSchema != "" && c.Flags().Changed(names.ContentSchema) {
 			return fmt.Errorf("--%s requires --%s", names.ContentSchema, names.Schema)
 		}
 		if innerArgs == nil {
@@ -248,7 +249,7 @@ func emitBodySchema(cmd *cobra.Command, op *operationInfo, names SchemaFlags) er
 	if names.ContentSchema != "" && cmd.Flags().Changed(names.ContentSchema) {
 		selected, _ = cmd.Flags().GetString(names.ContentSchema)
 		if selected == "" {
-			return fmt.Errorf("--%s requires a component name", names.ContentSchema)
+			return fmt.Errorf("--%s requires a content schema name", names.ContentSchema)
 		}
 	}
 	doc, err := describeBody(op, selected, field, schemaDepth(cmd, names.Depth), names)
@@ -431,16 +432,15 @@ func describeBody(op *operationInfo, selected, field string, maxDepth int, names
 	// Resolve --field before describing anything: an invalid path is an error, and
 	// the response schema alone can run to hundreds of kilobytes.
 	root := op.BodySchema
-	refs := requestContentSchemas(root)
 	if selected != "" {
 		var err error
-		root, err = refs.selectComponent(selected, names.ContentSchema)
+		root, err = op.ContentSchemas.selectComponent(selected, names.ContentSchema)
 		if err != nil {
 			return doc, err
 		}
 		doc.ContentSchema = selected
 	} else {
-		for _, ref := range refs {
+		for _, ref := range op.ContentSchemas {
 			if field == "" || field == ref.Field {
 				doc.ContentSchemas = append(doc.ContentSchemas, ref)
 			}

@@ -229,20 +229,21 @@ type paramInfo struct {
 }
 
 type operationInfo struct {
-	Tag           string
-	OperationID   string
-	Summary       string
-	Description   string
-	Method        string
-	Path          string
-	PathParams    []paramInfo
-	QueryParams   []paramInfo
-	HasBody       bool
-	BodySchema    *base.SchemaProxy // request body schema, when HasBody
-	BodyMediaType string
-	BodyFields    []multipartFieldInfo
-	Response      *responseInfo // success (2xx) response, when the spec declares one
-	Deprecated    bool
+	Tag            string
+	OperationID    string
+	Summary        string
+	Description    string
+	Method         string
+	Path           string
+	PathParams     []paramInfo
+	QueryParams    []paramInfo
+	HasBody        bool
+	BodySchema     *base.SchemaProxy // request body schema, when HasBody
+	ContentSchemas contentSchemaRefs
+	BodyMediaType  string
+	BodyFields     []multipartFieldInfo
+	Response       *responseInfo // success (2xx) response, when the spec declares one
+	Deprecated     bool
 }
 
 // responseInfo captures the operation's success response so --schema can show
@@ -322,6 +323,7 @@ func extractOperations(pathStr string, item *v3.PathItem, groups map[string][]*o
 			info.BodyMediaType = mediaType
 			if media != nil {
 				info.BodySchema = media.Schema
+				info.ContentSchemas = requestContentSchemas(media.Schema)
 				if mediaType == "multipart/form-data" {
 					info.BodyFields = multipartFields(media.Schema, media.Encoding)
 				}
@@ -541,7 +543,7 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 	// Args/RunE, so the short-circuit wraps the final versions. Registered for
 	// every operation — bodyless ones still describe their args, query flags and
 	// response shape.
-	names := registerSchemaFlag(cmd, op.BodySchema != nil, func(c *cobra.Command, names SchemaFlags) error {
+	names := registerSchemaFlag(cmd, op.ContentSchemas.names(), func(c *cobra.Command, names SchemaFlags) error {
 		return emitBodySchema(c, op, names)
 	})
 

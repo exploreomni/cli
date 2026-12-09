@@ -27,22 +27,22 @@ components:
             properties:
               yaml:
                 contentMediaType: application/yaml
-                contentSchema: {$ref: '#/components/schemas/Relationships'}
+                contentSchema: {$ref: '#/components/schemas/JoinList'}
         - if: {properties: {fileName: {type: string, pattern: '\.view$'}}}
           then:
             properties:
               yaml:
                 contentMediaType: application/yaml
-                contentSchema: {$ref: '#/components/schemas/View'}
-    Relationships:
+                contentSchema: {$ref: '#/components/schemas/FieldDefinitions'}
+    JoinList:
       type: array
       items: {type: string}
-    View:
+    FieldDefinitions:
       type: object
       properties:
         dimensions:
           type: object
-          additionalProperties: {$ref: '#/components/schemas/View/$defs/Dimension'}
+          additionalProperties: {$ref: '#/components/schemas/FieldDefinitions/$defs/Dimension'}
       $defs:
         Dimension:
           type: object

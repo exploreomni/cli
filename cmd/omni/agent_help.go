@@ -187,11 +187,11 @@ and maps, so you can name a leaf without knowing the container shape:
   omni documents v2-create --schema --field queryPresentations.data # just the tiles map
   omni documents v2-create --schema --field queryPresentations.data.query
 
-For serialized model YAML, contentSchemas lists the component names, fields,
-media types, and filename rules. Select a name to inspect the decoded content.
+For serialized model YAML, list all accepted --content-schema values with the
+first command below. Each contentSchemas[].name selects a decoded YAML shape.
 The API request takes a string in the yaml field.
-  omni models yaml-create --schema --field yaml
-  omni models yaml-create --schema --content-schema OmniViewYaml --field dimensions.sql
+  omni models yaml-create --schema --field yaml | jq -r '.contentSchemas[].name'
+  omni models yaml-create --schema --content-schema view --field dimensions.sql
 
 For multipart/form-data commands, top-level schema properties are also exposed
 as flags. Binary properties are labeled "file path" in --help. --body remains

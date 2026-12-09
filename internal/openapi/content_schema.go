@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -24,6 +25,17 @@ type contentSchemaRefs []ContentSchemaRef
 func requestContentSchemas(root *base.SchemaProxy) contentSchemaRefs {
 	var refs contentSchemaRefs
 	refs.collect(root, nil)
+	// Two encoded fields can use the same filename rule for different payloads.
+	// Keep every listed name selectable, in declaration order.
+	used := make(map[string]string, len(refs))
+	for i, r := range refs {
+		name := r.Name
+		for n := 2; used[name] != "" && used[name] != r.Ref; n++ {
+			name = fmt.Sprintf("%s-%d", r.Name, n)
+		}
+		refs[i].Name = name
+		used[name] = r.Ref
+	}
 	return refs
 }
 
@@ -44,23 +56,45 @@ func (refs *contentSchemaRefs) collect(proxy *base.SchemaProxy, seen map[string]
 	if s == nil {
 		return
 	}
-	refs.addFields(s, nil)
+	refs.addFields(s, nil, "")
 	if s.If != nil && s.Then != nil && s.Then.Schema() != nil {
-		refs.addFields(s.Then.Schema(), decodeNode(s.If.GetValueNode()))
+		refs.addFields(s.Then.Schema(), decodeNode(s.If.GetValueNode()), fileKind(s.If.Schema()))
 	}
 	for _, member := range s.AllOf {
 		refs.collect(member, seen)
 	}
 }
 
-func (refs *contentSchemaRefs) addFields(s *base.Schema, when any) {
-	refs.add("", s, when)
+// Match a literal filename suffix such as \.composite_topic$. More complex
+// regexes still appear in the listing and use a name derived from the ref.
+var fileSuffixPattern = regexp.MustCompile(`^\\\.(\w+)\$$`)
+
+func fileKind(condition *base.Schema) string {
+	if condition == nil || condition.Properties == nil {
+		return ""
+	}
+	file := condition.Properties.GetOrZero("fileName")
+	if file == nil || file.Schema() == nil {
+		return ""
+	}
+	s := file.Schema()
+	if name, ok := decodeNode(s.Const).(string); ok && name != "" {
+		return name
+	}
+	if match := fileSuffixPattern.FindStringSubmatch(s.Pattern); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+func (refs *contentSchemaRefs) addFields(s *base.Schema, when any, kind string) {
+	refs.add("", s, when, kind)
 	for name, prop := range s.Properties.FromOldest() {
-		refs.add(name, prop.Schema(), when)
+		refs.add(name, prop.Schema(), when, kind)
 	}
 }
 
-func (refs *contentSchemaRefs) add(field string, s *base.Schema, when any) {
+func (refs *contentSchemaRefs) add(field string, s *base.Schema, when any, kind string) {
 	if s == nil || s.ContentSchema == nil || !s.ContentSchema.IsReference() {
 		return
 	}
@@ -69,22 +103,28 @@ func (refs *contentSchemaRefs) add(field string, s *base.Schema, when any) {
 	if !ok || name == "" || strings.Contains(name, "/") {
 		return
 	}
+	if kind == "" {
+		kind = canonicalName(name)
+	}
 	*refs = append(*refs, ContentSchemaRef{
-		Name: name, Ref: ref, Field: field, ContentMediaType: s.ContentMediaType,
+		Name: kind, Ref: ref, Field: field, ContentMediaType: s.ContentMediaType,
 		When: when, target: s.ContentSchema,
 	})
 }
 
-func (refs contentSchemaRefs) selectComponent(name, flag string) (*base.SchemaProxy, error) {
-	if len(refs) == 0 {
-		return nil, fmt.Errorf("--%s: this request body declares no named content schemas", flag)
+func (refs contentSchemaRefs) names() []string {
+	names := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		names[ref.Name] = true
 	}
-	available := make(map[string]bool)
+	return sortedKeys(names)
+}
+
+func (refs contentSchemaRefs) selectComponent(name, flag string) (*base.SchemaProxy, error) {
 	for _, ref := range refs {
 		if ref.Name == name {
 			return ref.target, nil
 		}
-		available[ref.Name] = true
 	}
-	return nil, fmt.Errorf("--%s: unknown content schema %q; available: %s", flag, name, strings.Join(sortedKeys(available), ", "))
+	return nil, fmt.Errorf("--%s: unknown content schema %q; available: %s", flag, name, strings.Join(refs.names(), ", "))
 }
