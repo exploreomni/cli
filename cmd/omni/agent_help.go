@@ -12,7 +12,7 @@ const agentHelpText = `# Omni CLI — Agent Guide
   omni <group> <command> [positional-args] [--flags]
 
 All output is JSON to stdout. Errors are JSON to stderr.
-Use --compact for non-indented output (good for piping to jq).
+Use --compact for non-indented output.
 
 Automatic update notices are disabled for non-interactive runs. Check explicitly:
   omni update check --format json --compact
@@ -187,11 +187,12 @@ and maps, so you can name a leaf without knowing the container shape:
   omni documents v2-create --schema --field queryPresentations.data # just the tiles map
   omni documents v2-create --schema --field queryPresentations.data.query
 
-For serialized model YAML, list all accepted --content-schema values with the
-first command below. Each contentSchemas[].name selects a decoded YAML shape.
-The API request takes a string in the yaml field.
-  omni models yaml-create --schema --field yaml | jq -r '.contentSchemas[].name'
+For serialized model YAML, --help lists the file kinds beside --content-schema.
+Use --schema --field yaml for the JSON list with each kind's filename rule.
+  omni models yaml-create --help
+  omni models yaml-create --schema --field yaml
   omni models yaml-create --schema --content-schema view --field dimensions.sql
+The API request takes a string in the yaml field.
 
 For multipart/form-data commands, top-level schema properties are also exposed
 as flags. Binary properties are labeled "file path" in --help. --body remains
