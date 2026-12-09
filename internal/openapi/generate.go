@@ -541,7 +541,7 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 	// Args/RunE, so the short-circuit wraps the final versions. Registered for
 	// every operation — bodyless ones still describe their args, query flags and
 	// response shape.
-	names := RegisterSchemaFlag(cmd, func(c *cobra.Command, names SchemaFlags) error {
+	names := registerSchemaFlag(cmd, op.BodySchema != nil, func(c *cobra.Command, names SchemaFlags) error {
 		return emitBodySchema(c, op, names)
 	})
 
