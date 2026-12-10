@@ -2406,3 +2406,140 @@ func TestGenerateCommands_KnownBacktickFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateCommands_ArrayQueryParamRepeatable(t *testing.T) {
+	spec := `{
+		"openapi": "3.1.0",
+		"info": {"title": "array query test", "version": "1.0"},
+		"paths": {
+			"/api/unstable/bi-imports": {
+				"get": {
+					"operationId": "biImportsList",
+					"tags": ["BI Imports"],
+					"parameters": [
+						{
+							"name": "state",
+							"in": "query",
+							"description": "Filter by status.",
+							"schema": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": ["PARSED", "READY_FOR_REVIEW", "FAILED"]
+								}
+							}
+						}
+					],
+					"responses": {"200": {"description": "ok"}}
+				}
+			}
+		}
+	}`
+
+	var got APIRequest
+	cmds, err := GenerateCommands([]byte(spec), func(req APIRequest) error {
+		got = req
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateCommands: %v", err)
+	}
+	cmd := cmds[0].Commands()[0]
+
+	flag := cmd.Flags().Lookup("state")
+	if flag == nil {
+		t.Fatal("missing --state flag")
+	}
+	if flag.Value.Type() != "stringArray" {
+		t.Fatalf("--state type = %q, want stringArray", flag.Value.Type())
+	}
+	if !strings.Contains(flag.Usage, "[PARSED, READY_FOR_REVIEW, FAILED]") || !strings.Contains(flag.Usage, "(repeatable)") {
+		t.Errorf("--state usage = %q, want item enums and (repeatable)", flag.Usage)
+	}
+
+	if err := cmd.Flags().Set("state", "READY_FOR_REVIEW"); err != nil {
+		t.Fatalf("set first --state: %v", err)
+	}
+	if err := cmd.Flags().Set("state", "FAILED"); err != nil {
+		t.Fatalf("set second --state: %v", err)
+	}
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+
+	parsed, err := url.Parse(got.Path)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", got.Path, err)
+	}
+	if states := parsed.Query()["state"]; len(states) != 2 || states[0] != "READY_FOR_REVIEW" || states[1] != "FAILED" {
+		t.Errorf("query state = %v, want [READY_FOR_REVIEW FAILED]", states)
+	}
+
+	// Mixing --state with --query state=... must still fail as ambiguous.
+	if err := cmd.Flags().Set("query", "state=PARSED"); err != nil {
+		t.Fatalf("set --query: %v", err)
+	}
+	if err := cmd.RunE(cmd, nil); err == nil || !strings.Contains(err.Error(), "conflicts with --state") {
+		t.Errorf("conflict error = %v, want conflict with --state", err)
+	}
+}
+
+func TestRealSpec_ArrayQueryParamsAreRepeatable(t *testing.T) {
+	var got APIRequest
+	cmds, err := GenerateCommands(loadSpec(t), func(req APIRequest) error {
+		got = req
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateCommands: %v", err)
+	}
+	find := func(path ...string) *cobra.Command {
+		for _, c := range cmds {
+			if c.Name() != path[0] {
+				continue
+			}
+			sub, _, err := c.Find(path[1:])
+			if err == nil && sub != c {
+				return sub
+			}
+		}
+		t.Fatalf("command %v not found", path)
+		return nil
+	}
+
+	for _, tc := range []struct {
+		path []string
+		flag string
+	}{
+		{[]string{"bi-imports", "list"}, "state"},
+		{[]string{"ai-eval", "prompt-sets-list"}, "model-ids"},
+		{[]string{"models", "content-validator-get"}, "folder-paths"},
+	} {
+		f := find(tc.path...).Flags().Lookup(tc.flag)
+		if f == nil {
+			t.Errorf("%v: missing --%s", tc.path, tc.flag)
+			continue
+		}
+		if f.Value.Type() != "stringArray" {
+			t.Errorf("%v --%s type = %q, want stringArray", tc.path, tc.flag, f.Value.Type())
+		}
+	}
+
+	listCmd := find("bi-imports", "list")
+	if err := listCmd.Flags().Set("state", "READY_FOR_REVIEW"); err != nil {
+		t.Fatal(err)
+	}
+	if err := listCmd.Flags().Set("state", "FAILED"); err != nil {
+		t.Fatal(err)
+	}
+	if err := listCmd.RunE(listCmd, nil); err != nil {
+		t.Fatalf("bi-imports list RunE: %v", err)
+	}
+	parsed, err := url.Parse(got.Path)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", got.Path, err)
+	}
+	if states := parsed.Query()["state"]; len(states) != 2 || states[0] != "READY_FOR_REVIEW" || states[1] != "FAILED" {
+		t.Errorf("bi-imports list state = %v, want [READY_FOR_REVIEW FAILED]", states)
+	}
+}

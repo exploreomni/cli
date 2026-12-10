@@ -28,6 +28,8 @@ type multipartFieldInfo struct {
 	FlagName    string
 	Description string
 	Type        string
+	ItemType    string
+	Enum        []string
 	Required    bool
 	Binary      bool
 	ContentType string
@@ -70,6 +72,28 @@ func multipartFields(schemaProxy *base.SchemaProxy, encodings *orderedmap.Map[st
 				field.Type = schemaType(property)
 				field.Binary = strings.EqualFold(propertySchema.Format, "binary") || strings.EqualFold(propertySchema.ContentEncoding, "binary")
 				field.ContentType = propertySchema.ContentMediaType
+
+				enums := propertySchema.Enum
+				if field.Type == "array" && propertySchema.Items != nil && propertySchema.Items.IsA() && propertySchema.Items.A != nil {
+					itemSchema := propertySchema.Items.A.Schema()
+					field.ItemType = schemaType(propertySchema.Items.A)
+					if itemSchema != nil {
+						if strings.EqualFold(itemSchema.Format, "binary") || strings.EqualFold(itemSchema.ContentEncoding, "binary") {
+							field.Binary = true
+						}
+						if field.ContentType == "" {
+							field.ContentType = itemSchema.ContentMediaType
+						}
+						if len(enums) == 0 {
+							enums = itemSchema.Enum
+						}
+					}
+				}
+				for _, e := range enums {
+					if e != nil {
+						field.Enum = append(field.Enum, fmt.Sprintf("%v", e.Value))
+					}
+				}
 			}
 			if encodings != nil {
 				if encoding, ok := encodings.Get(name); ok && encoding != nil {
@@ -107,7 +131,7 @@ func registerMultipartFlags(cmd *cobra.Command, fields []multipartFieldInfo) {
 		"profile": true, "token": true, "base-url": true, "compact": true, "format": true, "help": true,
 	}
 	taken := func(name string) bool {
-		return reserved[name] || cmd.Flags().Lookup(name) != nil
+		return reserved[name] || IsReservedFlagName(name) || cmd.Flags().Lookup(name) != nil
 	}
 	for i := range fields {
 		field := &fields[i]
@@ -127,13 +151,25 @@ func registerMultipartFlags(cmd *cobra.Command, fields []multipartFieldInfo) {
 		if description == "" {
 			description = "multipart field " + field.Name
 		}
-		if field.Binary {
+		if len(field.Enum) > 0 {
+			description += fmt.Sprintf(" [%s]", strings.Join(field.Enum, ", "))
+		}
+		switch {
+		case field.Binary && field.Type == "array":
+			description += " (file path, repeatable)"
+		case field.Binary:
 			description += " (file path)"
+		case field.Type == "array":
+			description += " (repeatable)"
 		}
 		if field.Required {
 			description += " [required unless supplied via --body]"
 		}
-		cmd.Flags().String(flagName, "", flagUsage(description))
+		if field.Type == "array" {
+			cmd.Flags().StringArray(flagName, nil, flagUsage(description))
+		} else {
+			cmd.Flags().String(flagName, "", flagUsage(description))
+		}
 	}
 }
 
@@ -154,6 +190,18 @@ func buildMultipartBody(cmd *cobra.Command, rawBody []byte, bodyProvided bool, f
 
 	for _, field := range fields {
 		if !cmd.Flags().Changed(field.FlagName) {
+			continue
+		}
+		if field.Type == "array" {
+			rawVals, err := cmd.Flags().GetStringArray(field.FlagName)
+			if err != nil {
+				return nil, "", fmt.Errorf("reading --%s: %w", field.FlagName, err)
+			}
+			parsed, err := parseMultipartArrayFlagValues(field, rawVals)
+			if err != nil {
+				return nil, "", fmt.Errorf("invalid --%s: %w", field.FlagName, err)
+			}
+			values[field.Name] = parsed
 			continue
 		}
 		value, err := cmd.Flags().GetString(field.FlagName)
@@ -213,6 +261,52 @@ func buildMultipartBody(cmd *cobra.Command, rawBody []byte, bodyProvided bool, f
 		return nil, "", fmt.Errorf("finalizing multipart body: %w", err)
 	}
 	return body.Bytes(), writer.FormDataContentType(), nil
+}
+
+// changedMultipartFlags returns the --flag names of every multipart field flag
+// explicitly set on cmd, in declaration order.
+func changedMultipartFlags(cmd *cobra.Command, fields []multipartFieldInfo) []string {
+	var changed []string
+	for _, field := range fields {
+		if cmd.Flags().Changed(field.FlagName) {
+			changed = append(changed, "--"+field.FlagName)
+		}
+	}
+	return changed
+}
+
+// parseMultipartArrayFlagValues converts repeatable array flag values into a
+// slice for multipart encoding. Binary arrays always treat each flag value as a
+// file path. Non-binary arrays accept either repeated plain values (--dashboards
+// A --dashboards B) or a single JSON array string (--labels '["a","b"]').
+func parseMultipartArrayFlagValues(field multipartFieldInfo, rawVals []string) ([]interface{}, error) {
+	if field.Binary {
+		items := make([]interface{}, len(rawVals))
+		for i, v := range rawVals {
+			items[i] = v
+		}
+		return items, nil
+	}
+	if len(rawVals) == 1 {
+		trimmed := strings.TrimSpace(rawVals[0])
+		if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
+			parsed, err := decodeJSONFlagValue("array", rawVals[0])
+			if err != nil {
+				return nil, err
+			}
+			return parsed.([]interface{}), nil
+		}
+	}
+	itemField := multipartFieldInfo{Name: field.Name, Type: field.ItemType}
+	items := make([]interface{}, len(rawVals))
+	for i, v := range rawVals {
+		parsed, err := parseMultipartFlagValue(itemField, v)
+		if err != nil {
+			return nil, err
+		}
+		items[i] = parsed
+	}
+	return items, nil
 }
 
 func parseMultipartFlagValue(field multipartFieldInfo, value string) (interface{}, error) {

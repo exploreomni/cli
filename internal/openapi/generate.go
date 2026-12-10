@@ -294,7 +294,12 @@ func extractOperations(pathStr string, item *v3.PathItem, groups map[string][]*o
 				Type:        schemaType(p.Schema),
 			}
 			if p.Schema != nil && p.Schema.Schema() != nil {
-				for _, e := range p.Schema.Schema().Enum {
+				s := p.Schema.Schema()
+				enums := s.Enum
+				if len(enums) == 0 && pi.Type == "array" && s.Items != nil && s.Items.IsA() && s.Items.A != nil && s.Items.A.Schema() != nil {
+					enums = s.Items.A.Schema().Enum
+				}
+				for _, e := range enums {
 					if e != nil {
 						pi.Enum = append(pi.Enum, fmt.Sprintf("%v", e.Value))
 					}
@@ -322,9 +327,9 @@ func extractOperations(pathStr string, item *v3.PathItem, groups map[string][]*o
 			info.BodyMediaType = mediaType
 			if media != nil {
 				info.BodySchema = media.Schema
-				if mediaType == "multipart/form-data" {
-					info.BodyFields = multipartFields(media.Schema, media.Encoding)
-				}
+			}
+			if mp := multipartMediaType(op.RequestBody); mp != nil {
+				info.BodyFields = multipartFields(mp.Schema, mp.Encoding)
 			}
 		}
 
@@ -400,6 +405,16 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 				if !cmd.Flags().Changed(qf.Name) {
 					continue
 				}
+				if qf.Param.Type == "array" {
+					vals, err := cmd.Flags().GetStringArray(qf.Name)
+					if err != nil {
+						return err
+					}
+					for _, val := range vals {
+						query.Add(qf.Param.Name, val)
+					}
+					continue
+				}
 				val, err := cmd.Flags().GetString(qf.Name)
 				if err != nil {
 					return err
@@ -451,6 +466,21 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 					if err != nil {
 						return err
 					}
+				} else if len(op.BodyFields) > 0 {
+					// Dual JSON + multipart endpoint: keep --body as
+					// application/json, and switch to multipart/form-data when
+					// the caller uses any multipart flag (--file, etc.).
+					changedMultipart := changedMultipartFlags(cmd, op.BodyFields)
+					if len(changedMultipart) > 0 {
+						if bodyProvided {
+							return fmt.Errorf("cannot combine --%s with multipart flags (%s); pass all fields as multipart flags or send a JSON body via --%s", flagName, strings.Join(changedMultipart, ", "), flagName)
+						}
+						var err error
+						body, contentType, err = buildMultipartBody(cmd, nil, false, op.BodyFields)
+						if err != nil {
+							return err
+						}
+					}
 				}
 			}
 
@@ -487,10 +517,17 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 			}
 			desc += qf.Note
 		}
+		if qf.Param.Type == "array" {
+			desc = strings.TrimSpace(desc + " (repeatable)")
+		}
 		if qf.Param.Required {
 			desc = strings.TrimSpace(desc + " (required)")
 		}
-		cmd.Flags().String(qf.Name, "", flagUsage(desc))
+		if qf.Param.Type == "array" {
+			cmd.Flags().StringArray(qf.Name, nil, flagUsage(desc))
+		} else {
+			cmd.Flags().String(qf.Name, "", flagUsage(desc))
+		}
 		if qf.Param.Required {
 			cmd.MarkFlagRequired(qf.Name)
 			hasRequiredQuery = true
@@ -500,14 +537,17 @@ func buildCommand(op *operationInfo, exec Executor) *cobra.Command {
 	// If the operation accepts a body, add --body and --json-body flags.
 	if op.HasBody {
 		bodyHelp := `request body as JSON string, "@path/to/file.json" to read a file, or "-" for stdin (run with --schema to see its shape)`
-		if op.BodyMediaType == "multipart/form-data" {
+		switch {
+		case op.BodyMediaType == "multipart/form-data":
 			bodyHelp = `multipart fields as JSON string, "@path/to/file.json", or "-" for stdin; binary field values are file paths`
+		case len(op.BodyFields) > 0:
+			bodyHelp = `request body as JSON string, "@path/to/file.json", or "-" for stdin (run with --schema to see its shape); or use the multipart flags to upload files directly`
 		}
 		cmd.Flags().String("body", "", bodyHelp)
 		cmd.Flags().String("json-body", "", `request body as JSON string, "@path/to/file.json", or "-" for stdin (alias for --body)`)
 		cmd.Flags().MarkHidden("json-body")
 
-		if op.BodyMediaType == "multipart/form-data" {
+		if len(op.BodyFields) > 0 {
 			registerMultipartFlags(cmd, op.BodyFields)
 		}
 	}
@@ -779,6 +819,20 @@ func requestBodyMediaType(rb *v3.RequestBody) (string, *v3.MediaType) {
 		}
 	}
 	return firstType, first
+}
+
+// multipartMediaType returns the multipart/form-data media type definition
+// when the request body declares one with a schema, even if application/json
+// is also declared.
+func multipartMediaType(rb *v3.RequestBody) *v3.MediaType {
+	if rb == nil || rb.Content == nil {
+		return nil
+	}
+	mt, ok := rb.Content.Get("multipart/form-data")
+	if !ok || mt == nil || mt.Schema == nil {
+		return nil
+	}
+	return mt
 }
 
 // bodyFlagIsJSON reports whether the --body flag value is JSON, and so worth
