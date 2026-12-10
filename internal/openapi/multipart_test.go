@@ -439,3 +439,287 @@ func TestRegisterMultipartFlags_BackticksKeepTypePlaceholder(t *testing.T) {
 		t.Errorf("placeholder %q, usage %q", name, usage)
 	}
 }
+
+const dualJSONMultipartTestSpec = `{
+  "openapi": "3.1.0",
+  "info": {"title": "dual content test", "version": "1.0"},
+  "paths": {
+    "/api/unstable/bi-imports": {
+      "post": {
+        "operationId": "biImportsCreate",
+        "tags": ["BI Imports"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["modelId", "files"],
+                "properties": {
+                  "modelId": {"type": "string"},
+                  "start": {"type": "boolean"},
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "contentBase64"],
+                      "properties": {
+                        "name": {"type": "string"},
+                        "contentBase64": {"type": "string"}
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file", "modelId"],
+                "properties": {
+                  "file": {
+                    "type": "array",
+                    "items": {"type": "string", "format": "binary"},
+                    "description": "Exported files"
+                  },
+                  "modelId": {"type": "string", "description": "Target model"},
+                  "dashboards": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Dashboards to import"
+                  },
+                  "start": {"type": "string", "enum": ["true", "false"]},
+                  "title": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"201": {"description": "created"}}
+      }
+    }
+  }
+}`
+
+type capturedMultipartPart struct {
+	name        string
+	fileName    string
+	contentType string
+	value       string
+}
+
+func parseAllCapturedMultipartParts(t *testing.T, request APIRequest) []capturedMultipartPart {
+	t.Helper()
+	mediaType, params, err := mime.ParseMediaType(request.ContentType)
+	if err != nil {
+		t.Fatalf("ParseMediaType(%q): %v", request.ContentType, err)
+	}
+	if mediaType != "multipart/form-data" {
+		t.Fatalf("media type = %q, want multipart/form-data", mediaType)
+	}
+	reader := multipart.NewReader(bytes.NewReader(request.Body), params["boundary"])
+	var out []capturedMultipartPart
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("NextPart: %v", err)
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatalf("ReadAll(%s): %v", part.FormName(), err)
+		}
+		out = append(out, capturedMultipartPart{
+			name:        part.FormName(),
+			fileName:    part.FileName(),
+			contentType: part.Header.Get("Content-Type"),
+			value:       string(data),
+		})
+	}
+	return out
+}
+
+func TestGenerateCommands_DualJSONAndMultipartFlags(t *testing.T) {
+	dir := t.TempDir()
+	viewPath := filepath.Join(dir, "orders.view.lkml")
+	modelPath := filepath.Join(dir, "orders.model.lkml")
+	if err := os.WriteFile(viewPath, []byte("view: orders {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(modelPath, []byte("explore: orders {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var captured APIRequest
+	cmds, err := GenerateCommands([]byte(dualJSONMultipartTestSpec), func(req APIRequest) error {
+		captured = req
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateCommands: %v", err)
+	}
+	cmd := cmds[0].Commands()[0]
+
+	if f := cmd.Flags().Lookup("file"); f == nil || f.Value.Type() != "stringArray" {
+		t.Fatalf("--file flag = %v, want stringArray", f)
+	}
+	if f := cmd.Flags().Lookup("dashboards"); f == nil || f.Value.Type() != "stringArray" {
+		t.Fatalf("--dashboards flag = %v, want stringArray", f)
+	}
+
+	for _, kv := range [][2]string{
+		{"model-id", "model-123"},
+		{"file", viewPath},
+		{"file", modelPath},
+		{"dashboards", "Sales overview"},
+		{"dashboards", "Finance"},
+		{"start", "false"},
+	} {
+		if err := cmd.Flags().Set(kv[0], kv[1]); err != nil {
+			t.Fatalf("set --%s: %v", kv[0], err)
+		}
+	}
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+
+	parts := parseAllCapturedMultipartParts(t, captured)
+	var files []capturedMultipartPart
+	var dashboards []string
+	gotModelID, gotStart := "", ""
+	for _, p := range parts {
+		switch p.name {
+		case "file":
+			files = append(files, p)
+		case "dashboards":
+			dashboards = append(dashboards, p.value)
+		case "modelId":
+			gotModelID = p.value
+		case "start":
+			gotStart = p.value
+		}
+	}
+	if len(files) != 2 || files[0].fileName != "orders.view.lkml" || files[0].value != "view: orders {}" ||
+		files[1].fileName != "orders.model.lkml" || files[1].value != "explore: orders {}" {
+		t.Errorf("file parts = %#v", files)
+	}
+	if len(dashboards) != 2 || dashboards[0] != "Sales overview" || dashboards[1] != "Finance" {
+		t.Errorf("dashboards = %v", dashboards)
+	}
+	if gotModelID != "model-123" || gotStart != "false" {
+		t.Errorf("modelId=%q start=%q", gotModelID, gotStart)
+	}
+}
+
+func TestGenerateCommands_DualJSONBodyStillSendsJSON(t *testing.T) {
+	var captured APIRequest
+	cmds, err := GenerateCommands([]byte(dualJSONMultipartTestSpec), func(req APIRequest) error {
+		captured = req
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := cmds[0].Commands()[0]
+	raw := `{"modelId":"model-123","start":false,"files":[{"name":"a.twb","contentBase64":"e30="}]}`
+	if err := cmd.Flags().Set("body", raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if captured.ContentType != "application/json" {
+		t.Errorf("ContentType = %q, want application/json", captured.ContentType)
+	}
+	if string(captured.Body) != raw {
+		t.Errorf("Body = %s, want %s", captured.Body, raw)
+	}
+}
+
+func TestGenerateCommands_DualRejectsMixingBodyAndMultipartFlags(t *testing.T) {
+	called := false
+	cmds, err := GenerateCommands([]byte(dualJSONMultipartTestSpec), func(req APIRequest) error {
+		called = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := cmds[0].Commands()[0]
+	if err := cmd.Flags().Set("body", `{"modelId":"m"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Flags().Set("file", "/tmp/a.twbx"); err != nil {
+		t.Fatal(err)
+	}
+	err = cmd.RunE(cmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "cannot combine --body with multipart flags") {
+		t.Fatalf("error = %v, want conflict error", err)
+	}
+	if called {
+		t.Fatal("executor called when mixing --body and multipart flags")
+	}
+}
+
+func TestRealSpec_BiImportsCreateSupportsMultipartAndJSON(t *testing.T) {
+	dir := t.TempDir()
+	twbPath := filepath.Join(dir, "sales.twb")
+	if err := os.WriteFile(twbPath, []byte("<workbook/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var captured APIRequest
+	cmds, err := GenerateCommands(loadSpec(t), func(req APIRequest) error {
+		captured = req
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var createCmd *cobra.Command
+	for _, group := range cmds {
+		if group.Name() != "bi-imports" {
+			continue
+		}
+		for _, sub := range group.Commands() {
+			if sub.Name() == "create" {
+				createCmd = sub
+			}
+		}
+	}
+	if createCmd == nil {
+		t.Fatal("bi-imports create command not found")
+	}
+
+	for _, name := range []string{"file", "model-id", "dashboards", "model-target", "start", "table-bindings", "title"} {
+		if createCmd.Flags().Lookup(name) == nil {
+			t.Errorf("bi-imports create missing --%s flag", name)
+		}
+	}
+
+	for _, kv := range [][2]string{
+		{"model-id", "770e8400-e29b-41d4-a716-446655440002"},
+		{"file", twbPath},
+		{"start", "false"},
+	} {
+		if err := createCmd.Flags().Set(kv[0], kv[1]); err != nil {
+			t.Fatalf("set --%s: %v", kv[0], err)
+		}
+	}
+	if err := createCmd.RunE(createCmd, nil); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+
+	parts := parseAllCapturedMultipartParts(t, captured)
+	foundFile := false
+	for _, p := range parts {
+		if p.name == "file" && p.fileName == "sales.twb" && p.value == "<workbook/>" {
+			foundFile = true
+		}
+	}
+	if !foundFile {
+		t.Errorf("expected sales.twb multipart part, got %#v", parts)
+	}
+}
