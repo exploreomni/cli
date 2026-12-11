@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info: {title: Content schema discovery, version: '1'}
+paths:
+  /models/{id}/yaml:
+    post:
+      tags: [models]
+      operationId: modelsSave
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveBody'}
+      responses:
+        '204': {description: Saved}
+components:
+  schemas:
+    SaveBody:
+      type: object
+      required: [fileName, yaml]
+      properties:
+        fileName: {type: string}
+        yaml: {type: string}
+      allOf:
+        - if: {properties: {fileName: {const: relationships}}}
+          then:
+            properties:
+              yaml:
+                contentMediaType: application/yaml
+                contentSchema: {$ref: '#/components/schemas/JoinList'}
+        - if: {properties: {fileName: {type: string, pattern: '\.view$'}}}
+          then:
+            properties:
+              yaml:
+                contentMediaType: application/yaml
+                contentSchema: {$ref: '#/components/schemas/FieldDefinitions'}
+    JoinList:
+      type: array
+      items: {type: string}
+    FieldDefinitions:
+      type: object
+      properties:
+        dimensions:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/FieldDefinitions/$defs/Dimension'}
+      $defs:
+        Dimension:
+          type: object
+          properties:
+            sql: {type: string, description: Dimension SQL}

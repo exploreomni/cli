@@ -62,17 +62,19 @@ type SchemaResponse struct {
 // declares no 2xx status, so absence is never ambiguous. SchemaFlags appears
 // only when a spec parameter forced a discovery flag off its preferred name.
 type SchemaDoc struct {
-	Method      string             `json:"method"`
-	Path        string             `json:"path"`
-	SchemaFlags *SchemaFlags       `json:"schemaFlags,omitempty"`
-	Field       string             `json:"field,omitempty"`
-	Args        []SchemaArg        `json:"args,omitempty"`
-	QueryParams []SchemaQueryParam `json:"queryParams,omitempty"`
-	Required    []string           `json:"required,omitempty"`
-	Variants    []SchemaVariant    `json:"variants,omitempty"`
-	Body        interface{}        `json:"body"`
-	Example     interface{}        `json:"example,omitempty"`
-	Response    *SchemaResponse    `json:"response"`
+	Method         string             `json:"method"`
+	Path           string             `json:"path"`
+	SchemaFlags    *SchemaFlags       `json:"schemaFlags,omitempty"`
+	Field          string             `json:"field,omitempty"`
+	ContentSchema  string             `json:"contentSchema,omitempty"`
+	ContentSchemas []ContentSchemaRef `json:"contentSchemas,omitempty"`
+	Args           []SchemaArg        `json:"args,omitempty"`
+	QueryParams    []SchemaQueryParam `json:"queryParams,omitempty"`
+	Required       []string           `json:"required,omitempty"`
+	Variants       []SchemaVariant    `json:"variants,omitempty"`
+	Body           interface{}        `json:"body"`
+	Example        interface{}        `json:"example,omitempty"`
+	Response       *SchemaResponse    `json:"response"`
 }
 
 // SchemaVariant is one branch of a union request body: its full required list
@@ -99,15 +101,16 @@ type describer struct {
 // to a prefixed name. The emit callback must read the flags through these names
 // rather than hardcoding them.
 type SchemaFlags struct {
-	Schema string `json:"schema"`
-	Field  string `json:"field"`
-	Depth  string `json:"depth"`
+	Schema        string `json:"schema"`
+	Field         string `json:"field"`
+	Depth         string `json:"depth"`
+	ContentSchema string `json:"contentSchema,omitempty"`
 }
 
 // Renamed reports whether any discovery flag had to fall back off its preferred
 // name because a spec parameter owns it.
 func (f SchemaFlags) Renamed() bool {
-	return f.Schema != "schema" || f.Field != "field" || f.Depth != "depth"
+	return f.Schema != "schema" || f.Field != "field" || f.Depth != "depth" || (f.ContentSchema != "" && f.ContentSchema != "content-schema")
 }
 
 // RegisterSchemaFlag adds the --schema discovery flag (plus its --field and
@@ -124,10 +127,19 @@ func (f SchemaFlags) Renamed() bool {
 // --schema-depth, and -2, -3… if those are taken too) which its help text and
 // the document's schemaFlags both name, so discovery is never unavailable.
 func RegisterSchemaFlag(cmd *cobra.Command, emit func(*cobra.Command, SchemaFlags) error) SchemaFlags {
+	return registerSchemaFlag(cmd, nil, emit)
+}
+
+func registerSchemaFlag(cmd *cobra.Command, contentNames []string, emit func(*cobra.Command, SchemaFlags) error) SchemaFlags {
 	names := SchemaFlags{
 		Schema: freeFlagName(cmd, "schema", "schema-doc"),
 		Field:  freeFlagName(cmd, "field", "schema-field"),
 		Depth:  freeFlagName(cmd, "depth", "schema-depth"),
+	}
+	if len(contentNames) > 0 {
+		names.ContentSchema = freeFlagName(cmd, "content-schema", "schema-content-schema")
+		usage := fmt.Sprintf("with --%s: inspect decoded content by name (%s). Use --%s to select a field", names.Schema, strings.Join(contentNames, ", "), names.Field)
+		cmd.Flags().String(names.ContentSchema, "", renameNote(usage, "content-schema", names.ContentSchema))
 	}
 	if cmd.Annotations == nil {
 		cmd.Annotations = make(map[string]string)
@@ -155,7 +167,13 @@ func RegisterSchemaFlag(cmd *cobra.Command, emit func(*cobra.Command, SchemaFlag
 
 	innerArgs := cmd.Args
 	cmd.Args = func(c *cobra.Command, args []string) error {
-		if schemaRequested(c, names.Schema) || innerArgs == nil {
+		if schemaRequested(c, names.Schema) {
+			return nil
+		}
+		if names.ContentSchema != "" && c.Flags().Changed(names.ContentSchema) {
+			return fmt.Errorf("--%s requires --%s", names.ContentSchema, names.Schema)
+		}
+		if innerArgs == nil {
 			return nil
 		}
 		return innerArgs(c, args)
@@ -227,7 +245,14 @@ func renameNote(desc, preferred, actual string) string {
 func emitBodySchema(cmd *cobra.Command, op *operationInfo, names SchemaFlags) error {
 	field, _ := cmd.Flags().GetString(names.Field)
 
-	doc, err := describeBody(op, field, schemaDepth(cmd, names.Depth), names)
+	var selected string
+	if names.ContentSchema != "" && cmd.Flags().Changed(names.ContentSchema) {
+		selected, _ = cmd.Flags().GetString(names.ContentSchema)
+		if selected == "" {
+			return fmt.Errorf("--%s requires a content schema name", names.ContentSchema)
+		}
+	}
+	doc, err := describeBody(op, selected, field, schemaDepth(cmd, names.Depth), names)
 	if err != nil {
 		return err
 	}
@@ -373,7 +398,7 @@ func schemaDepth(cmd *cobra.Command, name string) int {
 // drills to that dotted sub-path of the request body; maxDepth caps nested
 // expansion. Drilling restarts the depth budget from the resolved node, so a deep
 // field still expands fully.
-func describeBody(op *operationInfo, field string, maxDepth int, names SchemaFlags) (SchemaDoc, error) {
+func describeBody(op *operationInfo, selected, field string, maxDepth int, names SchemaFlags) (SchemaDoc, error) {
 	doc := SchemaDoc{Method: op.Method, Path: op.Path, Field: field}
 	if names.Renamed() {
 		// Surface the fallback names in the document too, so an agent that got
@@ -407,6 +432,20 @@ func describeBody(op *operationInfo, field string, maxDepth int, names SchemaFla
 	// Resolve --field before describing anything: an invalid path is an error, and
 	// the response schema alone can run to hundreds of kilobytes.
 	root := op.BodySchema
+	if selected != "" {
+		var err error
+		root, err = op.ContentSchemas.selectComponent(selected, names.ContentSchema)
+		if err != nil {
+			return doc, err
+		}
+		doc.ContentSchema = selected
+	} else {
+		for _, ref := range op.ContentSchemas {
+			if field == "" || field == ref.Field {
+				doc.ContentSchemas = append(doc.ContentSchemas, ref)
+			}
+		}
+	}
 	if root == nil {
 		if field != "" {
 			return doc, fmt.Errorf("--%s is only meaningful for operations with a request body schema; %s %s has none", names.Field, op.Method, op.Path)
