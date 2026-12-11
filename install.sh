@@ -121,10 +121,9 @@ verify_checksum() {
 # this repo's release workflow from the tag being installed. The checksum
 # alone can't show that, since checksums.txt ships in the same release.
 #
-# OMNI_VERIFY_ATTESTATION=auto (default) verifies when it can and skips with
-#   a note when it can't (no suitable gh, no bundle, Sigstore unreachable,
-#   judged before gh runs); =require fails instead of skipping; =skip turns
-#   it off. Once gh runs, any failure aborts.
+# OMNI_VERIFY_ATTESTATION=auto (default) skips with a note when there's no
+#   gh 2.68+ or Sigstore is unreachable; =require fails instead; =skip turns
+#   it off. A missing bundle, or any failure once gh runs, always aborts.
 verify_attestation() {
     dir="$1"
     file="$2"
@@ -148,8 +147,9 @@ verify_attestation() {
     fi
 
     if ! download "$bundle_url" "${dir}/attestation.sigstore.json" 2>/dev/null || [ ! -s "${dir}/attestation.sigstore.json" ]; then
-        attestation_unavailable "$mode" "release ${version} has no attestation bundle"
-        return 0
+        echo "Error: Release ${version} has no attestation bundle, so ${file}'s build provenance can't be verified" >&2
+        echo "  Every release ships one; retry, and report it at https://github.com/${REPO}/issues if it persists." >&2
+        exit 1
     fi
 
     # gh fetches Sigstore's trust roots over the network. Whether they can be
